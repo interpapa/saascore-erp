@@ -78,6 +78,16 @@
 * **Regla Preventiva:**
   - Usar modales integrados en la aplicación con diseño háptico (`btn-haptic`), animación suave y confirmación explícita con botón de cancelar destacado.
 
+### 3.3 "Bloqueo silencioso de `window.open` tras `await`/`setTimeout` y botones `Guardando...` sin `try/finally`"
+* **El Error (Caso Consultorio 25):**
+  1. `BookingClient.tsx` abría `wa.me` dentro de `setTimeout(..., 1500)` tras un `await` y regresaba al Paso 1; Safari iOS e Instagram WebView bloquean popups asíncronos y dejan al paciente sin botón de WhatsApp.
+  2. `BookingConfigModal.tsx` no tenía `try/finally` ni fallback REST al guardar precios/configuración, dejando el botón congelado en `"Guardando..."` si la Server Action fallaba.
+  3. `AppointmentDetailsModal.tsx` invocaba `formatAppointmentTime` sin importarla y `toast({ variant: 'destructive' })` (no soportado por `ToastProvider`), oculto por `ignoreBuildErrors: true`.
+* **Regla Preventiva:**
+  - Nunca depender exclusivamente de `window.open` asíncrono: mostrar siempre una pantalla de confirmación con enlace `<a href={whatsappUrl} target="_blank" rel="noopener noreferrer">` accionable por clic directo.
+  - Todo botón con estado de carga (`isSaving`) DEBE envolver su lógica en `try/catch/finally` con timeout y fallback REST.
+  - Verificar explícitamente con `tsc --noEmit` cada archivo editado aunque `next.config.ts` tenga `ignoreBuildErrors: true`.
+
 ---
 
 ## ⚡ CATEGORÍA 4: PROTOCOLO DE APRENDIZAJE VIVO (CÓMO REGISTRAR UN NUEVO ERROR)

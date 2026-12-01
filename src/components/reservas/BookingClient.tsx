@@ -20,7 +20,11 @@ import {
   Dog, 
   Scissors, 
   Tag,
-  PhoneCall
+  PhoneCall,
+  CheckCircle2,
+  MessageCircle,
+  Copy,
+  Check
 } from 'lucide-react';
 import { processBookingAction, getBookedTimesAction } from '@/app/actions/booking';
 import { normalizeHexColor, getContrastTextColor } from '@/lib/theme/colorUtils';
@@ -866,6 +870,7 @@ export default function BookingClient({
   const [bookedTimes, setBookedTimes] = useState<string[]>(Array.isArray(initialBookedTimes) ? initialBookedTimes : []);
   const [groupSlots, setGroupSlots] = useState<Record<string, { spotsTaken: number; maxCapacity: number; remainingSpots: number }>>({});
   const [isLoadingTimes, setIsLoadingTimes] = useState(false);
+  const [timesRefreshKey, setTimesRefreshKey] = useState(0);
   
   const [customerFullName, setCustomerFullName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -888,6 +893,19 @@ export default function BookingClient({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [confirmedBooking, setConfirmedBooking] = useState<{
+    patientName: string;
+    doctorName: string;
+    serviceName: string;
+    date: string;
+    timeLabel: string;
+    priceText: string;
+    whatsappUrl: string;
+    whatsappText: string;
+    hasTargetPhone: boolean;
+    confirmationMsg: string;
+  } | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [debugInfo, setDebugInfo] = useState<{
     timestamp: string;
     errorMessage: string;
@@ -1008,7 +1026,7 @@ export default function BookingClient({
       isCancelled = true;
       if (timeoutTimer) clearTimeout(timeoutTimer);
     };
-  }, [selectedBarber, selectedDate, tenant.id, clientTzOffset, selectedService?.name]);
+  }, [selectedBarber, selectedDate, tenant.id, clientTzOffset, selectedService?.name, timesRefreshKey]);
 
   // Si la hora seleccionada deja de estar disponible (por ejemplo al refrescar turnos ocupados), deseleccionarla
   useEffect(() => {
@@ -1030,13 +1048,15 @@ export default function BookingClient({
     setIsLoadingTimes(true);
     if (barber.id !== 'any' && selectedService) {
       const bSvcs = barber.metadata?.services as any[];
-      const bSvc = bSvcs?.find(s => s.name?.trim().toLowerCase() === selectedService.name?.toLowerCase());
+      const bSvc = bSvcs?.find(s => s.name?.trim().toLowerCase() === selectedService.name?.trim().toLowerCase());
       if (bSvc?.price !== undefined && Number(bSvc.price) > 0) {
         setSelectedBarberPrice(Number(bSvc.price));
+      } else if (selectedService.basePrice !== undefined && Number(selectedService.basePrice) > 0) {
+        setSelectedBarberPrice(Number(selectedService.basePrice));
       } else if (barber.metadata?.general_service_price !== undefined && Number(barber.metadata?.general_service_price) > 0) {
         setSelectedBarberPrice(Number(barber.metadata?.general_service_price));
       } else {
-        setSelectedBarberPrice(selectedService.basePrice);
+        setSelectedBarberPrice(undefined);
       }
     } else {
       setSelectedBarberPrice(selectedService?.basePrice);
@@ -1197,13 +1217,26 @@ export default function BookingClient({
       const url = cleanPhone 
         ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`
         : `https://wa.me/?text=${encodeURIComponent(text)}`;
-        
-      setTimeout(() => {
-        window.open(url, '_blank');
-        setStep(1);
-        setSelectedTime(null);
-        setSuccessMessage('');
-      }, 1500);
+
+      const finalPriceNum = selectedBarberPrice || selectedService?.basePrice || 0;
+      const finalPriceText = settings.showPrices
+        ? (finalPriceNum > 0 ? `$${finalPriceNum}` : (settings.noPriceLabel || 'A convenir'))
+        : '';
+
+      setConfirmedBooking({
+        patientName: trimmedFull,
+        doctorName: assignedName,
+        serviceName: selectedService?.name || 'Consulta / Servicio',
+        date: selectedDate,
+        timeLabel: readableTime || selectedTime,
+        priceText: finalPriceText,
+        whatsappUrl: url,
+        whatsappText: text,
+        hasTargetPhone: Boolean(cleanPhone),
+        confirmationMsg,
+      });
+      setCopiedSummary(false);
+      setStep(4);
 
     } catch (err: any) {
       console.error('[BookingClient] Error Inesperado:', err);
@@ -1277,9 +1310,9 @@ export default function BookingClient({
                     type="button"
                     onClick={() => {
                       setSelectedTime(null);
-                      setErrorMessage(null);
+                      setErrorMessage('');
                       setIsLoadingTimes(true);
-                      fetchTimes();
+                      setTimesRefreshKey(k => k + 1);
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white shadow-xs transition-all active:scale-95 cursor-pointer"
                     style={{ backgroundColor: appliedBtn }}
@@ -2081,6 +2114,17 @@ export default function BookingClient({
                     </div>
                   </div>
 
+                  {settings.showPrices && (
+                    <div className="lg:hidden mt-4 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Tarifa estimada</span>
+                      <span className="text-base font-black text-emerald-700">
+                        {selectedBarberPrice !== undefined && selectedBarberPrice > 0
+                          ? `$${selectedBarberPrice}`
+                          : (settings.noPriceLabel || 'A convenir')}
+                      </span>
+                    </div>
+                  )}
+
                 </section>
 
                 {/* Confirmation — Desktop inline */}
@@ -2108,7 +2152,7 @@ export default function BookingClient({
               {renderDiagnosticPanel()}
               {successMessage && (
                 <div className="mb-3 p-3 bg-emerald-50 text-emerald-600 text-xs font-bold rounded-xl border border-emerald-100 text-center">
-                  {successMessage} Redirigiendo a WhatsApp...
+                  {successMessage}
                 </div>
               )}
               <button
@@ -2119,6 +2163,99 @@ export default function BookingClient({
               >
                 {isSubmitting ? 'Procesando...' : !selectedTime ? 'Selecciona una hora' : (!customerFullName || !customerPhone) ? 'Ingresa tus datos' : 'Confirmar Reserva'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== STEP 4: Cita Confirmada + Botón Directo a WhatsApp (Anti-PopUp Blocker Móvil) ===== */}
+      {step === 4 && confirmedBooking && (
+        <div className="min-h-screen flex flex-col items-center justify-center px-5 py-10">
+          <div className="w-full max-w-lg bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div
+              className="p-7 text-center space-y-3"
+              style={{ backgroundColor: appliedBtn, color: btnTextColor }}
+            >
+              <div className="w-16 h-16 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center mx-auto shadow-md">
+                <CheckCircle2 size={34} />
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
+                {confirmedBooking.confirmationMsg}
+              </h1>
+              <p className="text-xs sm:text-sm opacity-90 max-w-sm mx-auto leading-relaxed">
+                Tu turno ya quedó agendado en el sistema de <strong>{settings.headerTitle}</strong>. Ahora toca el botón verde para enviar tu confirmación por WhatsApp.
+              </p>
+            </div>
+
+            <div className="p-6 sm:p-7 space-y-5">
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-400 uppercase">Paciente</span>
+                  <span className="font-black text-slate-900 text-right">{confirmedBooking.patientName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-400 uppercase">Servicio</span>
+                  <span className="font-bold text-slate-800 text-right">{confirmedBooking.serviceName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-400 uppercase">{resourceName}</span>
+                  <span className="font-bold text-slate-800 text-right">{confirmedBooking.doctorName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-400 uppercase">Fecha y Hora</span>
+                  <span className="font-black text-slate-900 text-right">
+                    {confirmedBooking.date} · {confirmedBooking.timeLabel}
+                  </span>
+                </div>
+                {confirmedBooking.priceText && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <span className="text-xs font-bold text-slate-400 uppercase">Tarifa</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-black text-xs">
+                      {confirmedBooking.priceText}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <a
+                href={confirmedBooking.whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-4 px-6 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-black text-base shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2.5 transition-all active:scale-[0.98]"
+              >
+                <MessageCircle size={22} />
+                <span>Enviar Confirmación por WhatsApp</span>
+              </a>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(confirmedBooking.whatsappText);
+                      setCopiedSummary(true);
+                      setTimeout(() => setCopiedSummary(false), 2500);
+                    } catch {}
+                  }}
+                  className="py-3 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  {copiedSummary ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                  <span>{copiedSummary ? '¡Copiado!' : 'Copiar Comprobante'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmedBooking(null);
+                    setSuccessMessage('');
+                    setSelectedTime(null);
+                    setStep(1);
+                  }}
+                  className="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                >
+                  Agendar otra cita
+                </button>
+              </div>
             </div>
           </div>
         </div>

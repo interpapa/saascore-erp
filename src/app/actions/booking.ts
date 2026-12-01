@@ -2,6 +2,7 @@
 
 import { z } from 'zod';
 import { headers } from 'next/headers';
+import { revalidatePath } from 'next/cache';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import { eventBus } from '@/lib/core/events/eventBus';
@@ -1010,10 +1011,19 @@ export async function updateBookingConfigAction(tenantId: string, settings: any,
       bookingSettings.whatsappNumber = num;
     }
     
-    // 2. Fusionar la metadata actual con la nueva configuración
+    // 2. Fusionar la metadata actual con la nueva configuración (preservando llaves previas de booking_settings)
+    const existingBookingSettings = (tenant.metadata as any)?.booking_settings || {};
+    const mergedBookingSettings = {
+      ...existingBookingSettings,
+      ...bookingSettings,
+    };
+    if (bookingSettings.showPricesOnBookingPage !== undefined) {
+      mergedBookingSettings.showPricesOnBookingPage = Boolean(bookingSettings.showPricesOnBookingPage);
+    }
+
     const newMetadata = {
       ...(tenant.metadata || {}),
-      booking_settings: bookingSettings
+      booking_settings: mergedBookingSettings
     };
 
     if (settings.courts && Array.isArray(settings.courts)) {
@@ -1043,6 +1053,16 @@ export async function updateBookingConfigAction(tenantId: string, settings: any,
       .eq('id', tenantId);
       
     if (updateError) throw updateError;
+
+    try {
+      revalidatePath('/calendario');
+      revalidatePath(`/reservas/${tenantId}`);
+      if (newMetadata.slug) {
+        revalidatePath(`/reservas/${newMetadata.slug}`);
+      }
+    } catch {
+      // No bloqueante fuera de contexto de request
+    }
     
     return { success: true, metadata: newMetadata };
   } catch (error: any) {

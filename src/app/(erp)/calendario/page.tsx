@@ -19,6 +19,7 @@ import {
   createAppointmentBlockAction,
   deleteAppointmentAction,
   updateAppointmentStatusAction,
+  updateAppointmentMetadataAction,
 } from '@/app/actions/appointments';
 import { getEntitiesAction } from '@/app/actions/entities';
 import { Entity } from '@/lib/api/entities';
@@ -390,6 +391,7 @@ export default function CalendarioPage() {
         title: 'Error al eliminar',
         description: restErr?.message || serverActionError || 'No se pudo eliminar el registro.',
       });
+      throw restErr;
     }
   };
 
@@ -488,10 +490,35 @@ export default function CalendarioPage() {
         toast({ variant: 'error', title: 'Error', description: 'Tu sesión ha expirado. Por favor, recarga la página.' });
         return;
       }
-      const res = await updateAppointmentStatusAction(id, status, currentTenant.id, activeActor);
-      if (!res.success) {
-        throw new Error(res.error || 'Error al actualizar estado');
+      let res: any = null;
+      try {
+        res = await updateAppointmentStatusAction(id, status, currentTenant.id, activeActor);
+      } catch {}
+
+      if (!res || !res.success) {
+        const resp = await fetch('/api/appointments/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'status',
+            id,
+            tenantId: currentTenant.id,
+            actor: activeActor,
+            payload: { status },
+          }),
+        });
+        const restJson = await resp.json().catch(() => ({}));
+        if (resp.ok && restJson?.success) {
+          res = restJson;
+        } else if (!res?.error && restJson?.error) {
+          res = restJson;
+        }
       }
+
+      if (!res?.success) {
+        throw new Error(res?.error || 'Error al actualizar estado');
+      }
+      setSelectedAppointment((prev) => prev?.id === id ? { ...prev, status } : prev);
       broadcastLocalChange();
       toast({
         variant: 'success',
@@ -530,10 +557,7 @@ export default function CalendarioPage() {
 
   const handleUpdateMetadata = async (id: string, newMetadata: Record<string, any>) => {
     if (!currentTenant) return;
-    
-    // Import dynamically to avoid top-level issues if missed
-    const { updateAppointmentMetadataAction } = await import('@/app/actions/appointments');
-    
+
     const originalAppt = appointments.find((a) => a.id === id);
     if (!originalAppt) return;
     const oldMetadata = originalAppt.metadata || {};
@@ -551,12 +575,42 @@ export default function CalendarioPage() {
         toast({ variant: 'error', title: 'Error', description: 'Tu sesión ha expirado. Por favor, recarga la página.' });
         return;
       }
-      const res = await updateAppointmentMetadataAction(id, newMetadata, currentTenant.id, activeActor);
-      if (!res.success) throw new Error(res.error || 'Error al actualizar.');
+
+      let res: any = null;
+      try {
+        res = await updateAppointmentMetadataAction(id, newMetadata, currentTenant.id, activeActor);
+      } catch {}
+
+      if (!res || !res.success) {
+        const resp = await fetch('/api/appointments/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'metadata',
+            id,
+            tenantId: currentTenant.id,
+            actor: activeActor,
+            payload: { metadata: newMetadata },
+          }),
+        });
+        const restJson = await resp.json().catch(() => ({}));
+        if (resp.ok && restJson?.success) {
+          res = restJson;
+        } else if (!res?.error && restJson?.error) {
+          res = restJson;
+        }
+      }
+
+      if (!res?.success) throw new Error(res?.error || 'Error al actualizar.');
+      broadcastLocalChange();
       toast({
         variant: 'success',
-        title: 'Clase actualizada',
-        description: 'La información se ha guardado correctamente.'
+        title: newMetadata?.payment_status === 'paid'
+          ? 'Pago registrado'
+          : newMetadata?.payment_status === 'pending'
+            ? 'Pago marcado como pendiente'
+            : 'Cita actualizada',
+        description: 'Los cambios se guardaron correctamente.'
       });
     } catch (err) {
       setAppointments((prev) =>
@@ -565,10 +619,20 @@ export default function CalendarioPage() {
       setSelectedAppointment((prev) => prev?.id === id ? { ...prev, metadata: oldMetadata } : prev);
       toast({
         variant: 'error',
-        title: 'Error',
+        title: 'Error al actualizar',
         description: (err as Error).message
       });
     }
+  };
+
+  const handleAppointmentUpdated = (updated: Partial<Appointment> & { id: string }) => {
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a))
+    );
+    setSelectedAppointment((prev) =>
+      prev?.id === updated.id ? { ...prev, ...updated } : prev
+    );
+    broadcastLocalChange();
   };
 
   return (
@@ -849,6 +913,7 @@ export default function CalendarioPage() {
         employees={bookableEmployees}
         onUpdateMetadata={handleUpdateMetadata}
         onDeleteAppointment={handleDeleteAppointment}
+        onAppointmentUpdated={handleAppointmentUpdated}
       />
 
       {/* NEW: Booking Settings Modal */}

@@ -649,6 +649,7 @@ export async function updateAppointmentMetadataAction(
       metadata: { action: 'appointment_metadata_updated', metadata: mergedMetadata },
     });
 
+    safeRevalidate('/calendario', tenantId);
     return { success: true };
   } catch (err: any) {
     console.error('[updateAppointmentMetadataAction Error]:', (err as Error).message);
@@ -739,6 +740,232 @@ export async function updateAppointmentPriceAction(
     return { success: true, price: cleanPrice };
   } catch (err: any) {
     console.error('[updateAppointmentPriceAction Error]:', (err as Error).message);
+    return { success: false, error: (err as Error).message };
+  }
+}
+
+/**
+ * Actualiza los datos base de una cita existente (fecha/hora, duración, especialista, servicio, precio, notas y título),
+ * preservando metadata existente y validando colisiones de horario si cambia turno o médico.
+ */
+export async function updateAppointmentDetailsAction(
+  id: string,
+  tenantId: string,
+  updates: {
+    title?: string;
+    start_time?: string;
+    end_time?: string;
+    duration_minutes?: number;
+    employee_id?: string | null;
+    employee_name?: string | null;
+    service_id?: string | null;
+    service_name?: string | null;
+    price?: number;
+    notes?: string | null;
+  },
+  actor: ActionActor
+): Promise<{ success: boolean; appointment?: Appointment; error?: string }> {
+  try {
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.' };
+    }
+
+    const moduleCheck = await assertCalendarOrDentalEnabled(tenantId);
+    if (!moduleCheck.authorized) {
+      return { success: false, error: moduleCheck.error || 'El módulo de citas está desactivado.' };
+    }
+
+    if (!id || !tenantId) throw new Error('ID y Empresa requeridos.');
+
+    if (isTemporaryId(id) || !isValidUUID(id)) {
+      return { success: true, localOnly: true } as any;
+    }
+
+    const { data: currentAppt, error: fetchErr } = await supabaseAdmin
+      .from('appointments')
+      .select('*')
+      .eq('id', id)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+
+    if (fetchErr && fetchErr.code === '42P01') {
+      // Fallback a tabla documents
+      const { data: doc } = await supabaseAdmin
+        .from('documents')
+        .select('*')
+        .eq('id', id)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+      if (!doc) return { success: false, error: 'Cita no encontrada.' };
+
+      const cleanPrice = updates.price !== undefined ? Math.max(0, Number(updates.price) || 0) : doc.total_amount;
+      const startIso = updates.start_time || doc.issue_date || doc.metadata?.issue_date;
+      const endIso = updates.end_time || (startIso
+        ? new Date(new Date(startIso).getTime() + (updates.duration_minutes || doc.metadata?.duration_minutes || 45) * 60000).toISOString()
+        : doc.due_date);
+
+      const mergedDocMeta = {
+        ...(doc.metadata || {}),
+        ...(updates.title ? { title: updates.title } : {}),
+        ...(updates.employee_id !== undefined ? { employee_id: sanitizeUUID(updates.employee_id) } : {}),
+        ...(updates.employee_name !== undefined ? { employee_name: updates.employee_name } : {}),
+        ...(updates.service_id !== undefined ? { service_id: sanitizeUUID(updates.service_id) } : {}),
+        ...(updates.service_name !== undefined ? { service_name: updates.service_name } : {}),
+        ...(updates.duration_minutes ? { duration_minutes: updates.duration_minutes, durationMinutes: updates.duration_minutes } : {}),
+        issue_date: startIso,
+        due_date: endIso,
+      };
+
+      const { error: docUpdateErr } = await supabaseAdmin
+        .from('documents')
+        .update({
+          total_amount: cleanPrice,
+          notes: updates.notes !== undefined ? updates.notes : doc.notes,
+          metadata: mergedDocMeta,
+        })
+        .eq('id', id)
+        .eq('tenant_id', tenantId);
+
+      if (docUpdateErr) throw docUpdateErr;
+      safeRevalidate('/calendario', tenantId);
+      return { success: true };
+    }
+
+    if (!currentAppt) {
+      return { success: false, error: 'Cita no encontrada.' };
+    }
+
+    const nextStart = updates.start_time || currentAppt.start_time;
+    const nextDuration = updates.duration_minutes
+      || Number(currentAppt.metadata?.durationMinutes || currentAppt.metadata?.duration_minutes)
+      || (currentAppt.start_time && currentAppt.end_time
+        ? Math.max(15, Math.round((new Date(currentAppt.end_time).getTime() - new Date(currentAppt.start_time).getTime()) / 60000))
+        : 45);
+    const nextEnd = updates.end_time
+      || (updates.start_time || updates.duration_minutes
+        ? new Date(new Date(nextStart).getTime() + nextDuration * 60000).toISOString()
+        : currentAppt.end_time);
+
+    const nextEmployeeId = updates.employee_id !== undefined
+      ? sanitizeUUID(updates.employee_id)
+      : currentAppt.employee_id;
+
+    // Anti-colisión solo si el turno está activo y cambió de horario o profesional
+    const scheduleChanged =
+      nextStart !== currentAppt.start_time ||
+      nextEnd !== currentAppt.end_time ||
+      nextEmployeeId !== currentAppt.employee_id;
+
+    if (
+      scheduleChanged &&
+      nextEmployeeId &&
+      currentAppt.status !== 'cancelled' &&
+      currentAppt.status !== 'no_show' &&
+      !currentAppt.metadata?.is_group_class
+    ) {
+      const { data: overlappingEmp } = await supabaseAdmin
+        .from('appointments')
+        .select('id, title, start_time, end_time')
+        .eq('tenant_id', tenantId)
+        .eq('employee_id', nextEmployeeId)
+        .neq('id', id)
+        .neq('status', 'cancelled')
+        .neq('status', 'no_show')
+        .neq('status', 'completed')
+        .lt('start_time', nextEnd)
+        .gt('end_time', nextStart)
+        .limit(1);
+
+      if (overlappingEmp && overlappingEmp.length > 0) {
+        return {
+          success: false,
+          error: `El profesional ya tiene otra cita en ese horario ("${overlappingEmp[0].title || 'Cita'}"). Elige otro turno o especialista.`
+        };
+      }
+    }
+
+    const currentMeta = (typeof currentAppt.metadata === 'object' && currentAppt.metadata !== null)
+      ? currentAppt.metadata
+      : {};
+    const cleanPrice = updates.price !== undefined
+      ? Math.max(0, Number(updates.price) || 0)
+      : currentAppt.price;
+
+    const mergedMetadata: Record<string, any> = {
+      ...currentMeta,
+      price: cleanPrice,
+      durationMinutes: nextDuration,
+    };
+    if (updates.employee_name !== undefined) mergedMetadata.employee_name = updates.employee_name;
+    if (updates.service_name !== undefined) mergedMetadata.service_name = updates.service_name;
+    if (updates.title !== undefined) mergedMetadata.title = updates.title;
+
+    const updatePayload: Record<string, any> = {
+      start_time: nextStart,
+      end_time: nextEnd,
+      employee_id: nextEmployeeId || null,
+      price: cleanPrice,
+      metadata: mergedMetadata,
+      updated_at: new Date().toISOString(),
+    };
+    if (updates.title !== undefined) updatePayload.title = updates.title;
+    if (updates.service_id !== undefined) updatePayload.service_id = sanitizeUUID(updates.service_id) || null;
+    if (updates.notes !== undefined) updatePayload.notes = updates.notes;
+
+    // Guardar columnas opcionales (service_name / employee_name) solo si existen en esquema
+    if (updates.service_name !== undefined) updatePayload.service_name = updates.service_name;
+    if (updates.employee_name !== undefined) updatePayload.employee_name = updates.employee_name;
+
+    let { data: updatedRow, error: updateErr } = await supabaseAdmin
+      .from('appointments')
+      .update(updatePayload)
+      .eq('id', id)
+      .eq('tenant_id', tenantId)
+      .select()
+      .single();
+
+    if (updateErr && isMissingColumnError(updateErr)) {
+      delete updatePayload.service_name;
+      delete updatePayload.employee_name;
+      const retry = await supabaseAdmin
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', id)
+        .eq('tenant_id', tenantId)
+        .select()
+        .single();
+      updatedRow = retry.data;
+      updateErr = retry.error;
+    }
+
+    if (updateErr) throw updateErr;
+
+    await writeAuditLog({
+      tenant_id: tenantId,
+      actor_email: actor.email,
+      actor_role: actor.role,
+      action: 'entity.updated',
+      target_type: 'appointment',
+      target_id: id,
+      metadata: { action: 'appointment_details_updated', updates },
+    });
+
+    safeRevalidate('/calendario', tenantId);
+    return {
+      success: true,
+      appointment: updatedRow
+        ? {
+            ...updatedRow,
+            client_name: currentMeta.client_name || updatedRow.title,
+            client_phone: currentMeta.client_phone,
+            employee_name: updates.employee_name !== undefined ? (updates.employee_name || undefined) : (updatedRow.employee_name || currentMeta.employee_name),
+            service_name: updates.service_name !== undefined ? (updates.service_name || undefined) : (updatedRow.service_name || currentMeta.service_name),
+          }
+        : undefined,
+    };
+  } catch (err: any) {
+    console.error('[updateAppointmentDetailsAction Error]:', (err as Error).message);
     return { success: false, error: (err as Error).message };
   }
 }

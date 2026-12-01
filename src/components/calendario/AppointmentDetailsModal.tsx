@@ -32,15 +32,34 @@ import { Entity } from '@/lib/api/entities';
 import { useTenantResolver } from '@/hooks/useTenantResolver';
 import { useActionActor } from '@/hooks/useActionActor';
 import { logExternalWhatsAppMessageAction } from '@/app/actions/whatsapp';
-import { 
+import {
   addAttendeeToAppointmentAction, 
   removeAttendeeFromAppointmentAction,
   reassignAttendeeInAppointmentAction,
   updateAppointmentPriceAction,
+  updateAppointmentDetailsAction,
   freeAppointmentSlotAction
 } from '@/app/actions/appointments';
 import { isModuleActive } from '@/lib/core/kernel/moduleRegistry';
 import { useToast } from '@/components/core/ToastProvider';
+import { useERPStore } from '@/store/useERPStore';
+import {
+  formatAppointmentTime,
+  getDateStringInZone,
+  getTimeInZone
+} from '@/lib/calendario/calendarDateUtils';
+
+export interface AppointmentDetailsUpdatePayload {
+  title?: string;
+  start_time?: string;
+  end_time?: string;
+  duration_minutes?: number;
+  employee_id?: string | null;
+  employee_name?: string | null;
+  service_name?: string | null;
+  price?: number;
+  notes?: string | null;
+}
 
 export interface AppointmentDetailsModalProps {
   isOpen: boolean;
@@ -51,6 +70,7 @@ export interface AppointmentDetailsModalProps {
   employees?: Employee[];
   onUpdateMetadata?: (id: string, metadata: Record<string, any>) => Promise<void>;
   onDeleteAppointment?: (id: string) => Promise<void>;
+  onAppointmentUpdated?: (updated: Partial<Appointment> & { id: string }) => void;
 }
 
 const STATUS_CONFIG: Record<
@@ -125,9 +145,11 @@ export function AppointmentDetailsModal({
   employees = [],
   onUpdateMetadata,
   onDeleteAppointment,
+  onAppointmentUpdated,
 }: AppointmentDetailsModalProps) {
   const [isUpdating, setIsUpdating] = useState(false);
   const { toast } = useToast();
+  const session = useERPStore(s => s.session);
   const [isDeleting, setIsDeleting] = useState(false);
   const [nativeConfirm, setNativeConfirm] = useState<{
     isOpen: boolean;
@@ -152,8 +174,25 @@ export function AppointmentDetailsModal({
   const [editedPrice, setEditedPrice] = useState<number>(appointment?.price || 0);
   const [currentPrice, setCurrentPrice] = useState<number>(appointment?.price || 0);
 
+  // Estado de edición base de la reserva (fecha, hora, duración, especialista, servicio, precio, notas)
+  const [isEditingDetails, setIsEditingDetails] = useState(false);
+  const [editForm, setEditForm] = useState({
+    date: '',
+    time: '08:00',
+    durationMinutes: 45,
+    employeeId: '',
+    serviceName: '',
+    price: 0,
+    notes: '',
+  });
+
   const currentTenant = useTenantResolver();
   const actor = useActionActor();
+  const effectiveActor = actor || (session?.userEmail ? {
+    email: session.userEmail,
+    role: session.role || 'owner',
+    token: session.token,
+  } : null);
   const activeModules = currentTenant?.active_modules || (currentTenant?.metadata as any)?.active_modules;
   const isCajaEnabled = isModuleActive(activeModules, 'caja');
 
@@ -175,6 +214,24 @@ export function AppointmentDetailsModal({
       setCurrentPrice(appointment.price || 0);
       setEditedPrice(appointment.price || 0);
       setIsEditingPrice(false);
+      setIsEditingDetails(false);
+
+      const zoneTime = getTimeInZone(appointment.start_time);
+      const hh = String(zoneTime.hour).padStart(2, '0');
+      const mm = String(zoneTime.minute).padStart(2, '0');
+      const dur = Number(appointment.metadata?.durationMinutes || appointment.metadata?.duration_minutes)
+        || (appointment.start_time && appointment.end_time
+          ? Math.max(15, Math.round((new Date(appointment.end_time).getTime() - new Date(appointment.start_time).getTime()) / 60000))
+          : 45);
+      setEditForm({
+        date: appointment.start_time ? getDateStringInZone(appointment.start_time) : '',
+        time: `${hh}:${mm}`,
+        durationMinutes: dur,
+        employeeId: appointment.employee_id || '',
+        serviceName: appointment.service_name || (appointment.metadata as any)?.service_name || '',
+        price: Number(appointment.price) || 0,
+        notes: appointment.notes || '',
+      });
     }
   }, [appointment]);
 
@@ -215,25 +272,30 @@ export function AppointmentDetailsModal({
         await onDeleteAppointment(appointment.id);
         setNativeConfirm(prev => ({ ...prev, isOpen: false }));
         onClose();
-        toast({
-          variant: 'success',
-          title: 'Horario liberado',
-          description: 'El turno ha sido liberado exitosamente en la agenda.',
-        });
       } catch (err: any) {
         toast({
-          variant: 'destructive',
+          variant: 'error',
           title: 'Error al liberar turno',
-          description: err.message || 'No se pudo completar la operación.',
+          description: err?.message || 'No se pudo completar la operación.',
         });
       } finally {
         setIsDeleting(false);
       }
     } else if (nativeConfirm.type === 'free_slot') {
-      if (!currentTenant?.id || !actor || !appointment) return;
+      if (!currentTenant?.id || !effectiveActor || !appointment) {
+        toast({
+          variant: 'error',
+          title: 'Sesión no disponible',
+          description: 'Recarga la página para validar tu sesión.',
+        });
+        return;
+      }
       try {
         setIsUpdating(true);
-        await freeAppointmentSlotAction(appointment.id, currentTenant.id, 'Liberada por aviso de inasistencia', actor);
+        const freeRes = await freeAppointmentSlotAction(appointment.id, currentTenant.id, 'Liberada por aviso de inasistencia', effectiveActor);
+        if (!freeRes?.success) {
+          throw new Error(freeRes?.error || 'No se pudo liberar el turno.');
+        }
         await onUpdateStatus(appointment.id, 'cancelled');
         setNativeConfirm(prev => ({ ...prev, isOpen: false }));
         onClose();
@@ -244,7 +306,7 @@ export function AppointmentDetailsModal({
         });
       } catch (e: any) {
         toast({
-          variant: 'destructive',
+          variant: 'error',
           title: hasCourts ? 'Error al liberar cancha' : 'Error al liberar turno',
           description: e?.message || 'Error al procesar la liberación.',
         });
@@ -255,18 +317,135 @@ export function AppointmentDetailsModal({
   };
 
   const handleSavePrice = async () => {
-    if (!appointment || !currentTenant?.id || !actor) return;
+    if (!appointment || !currentTenant?.id) return;
+    if (!effectiveActor?.email) {
+      toast({ variant: 'error', title: 'Sesión requerida', description: 'Recarga la página para guardar el precio.' });
+      return;
+    }
     setIsUpdating(true);
     try {
-      const res = await updateAppointmentPriceAction(appointment.id, editedPrice, currentTenant.id, actor);
-      if (res.success) {
+      let res: any = null;
+      try {
+        res = await updateAppointmentPriceAction(appointment.id, editedPrice, currentTenant.id, effectiveActor);
+      } catch {}
+
+      if (!res || !res.success) {
+        const resp = await fetch('/api/appointments/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'price',
+            id: appointment.id,
+            tenantId: currentTenant.id,
+            actor: effectiveActor,
+            payload: { price: editedPrice },
+          }),
+        });
+        res = await resp.json().catch(() => ({}));
+      }
+
+      if (res?.success) {
         const newP = res.price ?? editedPrice;
         setCurrentPrice(newP);
-        appointment.price = newP;
+        setEditForm(prev => ({ ...prev, price: newP }));
+        onAppointmentUpdated?.({
+          id: appointment.id,
+          price: newP,
+          metadata: { ...appointment.metadata, price: newP },
+        });
         setIsEditingPrice(false);
+        toast({ variant: 'success', title: 'Precio actualizado', description: `Nuevo monto: $${Number(newP).toFixed(2)}` });
+      } else {
+        toast({ variant: 'error', title: 'Error al actualizar precio', description: res?.error || 'No se pudo guardar el nuevo precio.' });
       }
-    } catch (err) {
-      console.error('Error al actualizar precio:', err);
+    } catch (err: any) {
+      toast({ variant: 'error', title: 'Error al actualizar precio', description: err?.message || 'Error de conexión.' });
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appointment || !currentTenant?.id) return;
+    if (!effectiveActor?.email) {
+      toast({ variant: 'error', title: 'Sesión requerida', description: 'Recarga la página para guardar cambios.' });
+      return;
+    }
+    if (!editForm.date || !editForm.time) {
+      toast({ variant: 'error', title: 'Fecha y hora requeridas', description: 'Selecciona una fecha y hora válidas.' });
+      return;
+    }
+
+    setIsUpdating(true);
+    try {
+      const startIso = new Date(`${editForm.date}T${editForm.time}:00-04:00`).toISOString();
+      const dur = Math.max(15, Number(editForm.durationMinutes) || 45);
+      const endIso = new Date(new Date(startIso).getTime() + dur * 60000).toISOString();
+      const matchedEmp = employees.find(emp => emp.id === editForm.employeeId);
+      const cleanPrice = Math.max(0, Number(editForm.price) || 0);
+
+      const payload: AppointmentDetailsUpdatePayload = {
+        start_time: startIso,
+        end_time: endIso,
+        duration_minutes: dur,
+        employee_id: editForm.employeeId || null,
+        employee_name: matchedEmp ? matchedEmp.name : (appointment.employee_name || null),
+        service_name: editForm.serviceName.trim() || appointment.service_name || null,
+        price: cleanPrice,
+        notes: editForm.notes.trim() || null,
+      };
+
+      let res: any = null;
+      try {
+        res = await updateAppointmentDetailsAction(appointment.id, currentTenant.id, payload, effectiveActor);
+      } catch {}
+
+      if (!res || (!res.success && !res.error?.includes('ya tiene otra cita'))) {
+        const resp = await fetch('/api/appointments/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'details',
+            id: appointment.id,
+            tenantId: currentTenant.id,
+            actor: effectiveActor,
+            payload,
+          }),
+        });
+        const restJson = await resp.json().catch(() => ({}));
+        if (restJson && (restJson.success || restJson.error)) {
+          res = restJson;
+        }
+      }
+
+      if (res?.success) {
+        setCurrentPrice(cleanPrice);
+        setEditedPrice(cleanPrice);
+        onAppointmentUpdated?.({
+          id: appointment.id,
+          start_time: startIso,
+          end_time: endIso,
+          employee_id: payload.employee_id || undefined,
+          employee_name: payload.employee_name || undefined,
+          service_name: payload.service_name || undefined,
+          price: cleanPrice,
+          notes: payload.notes || undefined,
+          metadata: {
+            ...appointment.metadata,
+            employee_name: payload.employee_name,
+            service_name: payload.service_name,
+            durationMinutes: dur,
+            price: cleanPrice,
+          },
+        });
+        setIsEditingDetails(false);
+        toast({ variant: 'success', title: 'Cita modificada', description: 'Los cambios de horario, especialista y tarifa fueron guardados.' });
+      } else {
+        toast({ variant: 'error', title: 'No se pudo modificar la cita', description: res?.error || 'Verifica los datos o colisión de horarios.' });
+      }
+    } catch (err: any) {
+      toast({ variant: 'error', title: 'Error al guardar cambios', description: err?.message || 'Error de comunicación con el servidor.' });
     } finally {
       setIsUpdating(false);
     }
@@ -320,33 +499,33 @@ export function AppointmentDetailsModal({
   };
 
   const handleAddAttendee = async () => {
-    if (!selectedClientToAdd || !currentTenant || !actor) return;
+    if (!selectedClientToAdd || !currentTenant || !effectiveActor) return;
     const client = clients.find(c => c.id === selectedClientToAdd);
     if (!client) return;
 
     try {
       setIsUpdating(true);
-      const res = await addAttendeeToAppointmentAction(appointment.id, { id: client.id, name: client.name }, currentTenant.id, actor);
+      const res = await addAttendeeToAppointmentAction(appointment.id, { id: client.id, name: client.name }, currentTenant.id, effectiveActor);
       if (res.success && res.attendees) {
         if (onUpdateMetadata) {
           await onUpdateMetadata(appointment.id, { ...appointment.metadata, attendees: res.attendees });
         }
         setSelectedClientToAdd('');
       } else {
-        toast({ variant: 'destructive', title: 'Error', description: res.error || 'No se pudo agregar participante.' });
+        toast({ variant: 'error', title: 'Error', description: res.error || 'No se pudo agregar participante.' });
       }
     } catch (err: any) {
-      toast({ variant: 'destructive', title: 'Error', description: err.message || 'Error al agregar participante' });
+      toast({ variant: 'error', title: 'Error', description: err.message || 'Error al agregar participante' });
     } finally {
       setIsUpdating(false);
     }
   };
 
   const handleRemoveAttendee = async (clientId: string) => {
-    if (!currentTenant || !actor) return;
+    if (!currentTenant || !effectiveActor) return;
     try {
       setIsUpdating(true);
-      const res = await removeAttendeeFromAppointmentAction(appointment.id, clientId, currentTenant.id, actor);
+      const res = await removeAttendeeFromAppointmentAction(appointment.id, clientId, currentTenant.id, effectiveActor);
       if (res.success && res.attendees) {
         if (onUpdateMetadata) {
           await onUpdateMetadata(appointment.id, { ...appointment.metadata, attendees: res.attendees });
@@ -360,7 +539,7 @@ export function AppointmentDetailsModal({
   };
 
   const handleReassignAttendee = async (oldAttendeeId: string) => {
-    if (!newClientForReassign || !currentTenant || !actor) return;
+    if (!newClientForReassign || !currentTenant || !effectiveActor) return;
     const client = clients.find(c => c.id === newClientForReassign);
     if (!client) return;
 
@@ -371,7 +550,7 @@ export function AppointmentDetailsModal({
         oldAttendeeId,
         { id: client.id, name: client.name, phone: client.phone || '' },
         currentTenant.id,
-        actor
+        effectiveActor
       );
       if (res.success && res.attendees) {
         if (onUpdateMetadata) {
@@ -380,10 +559,10 @@ export function AppointmentDetailsModal({
         setReassigningAttendeeId(null);
         setNewClientForReassign('');
       } else {
-        toast({ variant: 'destructive', title: 'Error', description: res.error || 'No se pudo reasignar el cupo.' });
+        toast({ variant: 'error', title: 'Error', description: res.error || 'No se pudo reasignar el cupo.' });
       }
     } catch (err: any) {
-      toast({ variant: 'destructive', title: 'Error', description: err.message || 'Error al reasignar participante.' });
+      toast({ variant: 'error', title: 'Error', description: err.message || 'Error al reasignar participante.' });
     } finally {
       setIsUpdating(false);
     }
@@ -533,23 +712,152 @@ export function AppointmentDetailsModal({
       >
         {/* Header Fijo */}
         <div className="shrink-0 border-b border-border p-4 sm:p-5 flex items-center justify-between bg-slate-50/70 dark:bg-slate-900/70">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <h3 className="text-xl font-black text-foreground tracking-tight">Detalles de la Cita</h3>
             <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${cfg.bg}`}>
               <span className={`w-2 h-2 rounded-full ${cfg.dot}`} />
               {cfg.label}
             </span>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-foreground hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
-          >
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsEditingDetails(prev => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 border ${
+                isEditingDetails
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-card text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/30'
+              }`}
+              title="Modificar fecha, hora, doctor, procedimiento, tarifa o notas"
+            >
+              <Edit2 size={13} />
+              <span>{isEditingDetails ? 'Cancelar Edición' : 'Editar Cita'}</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-foreground hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         {/* Content con Scroll Interno Fluido */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
+          {isEditingDetails && (
+            <form onSubmit={handleSaveDetails} className="bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/60 p-4 rounded-2xl space-y-3 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                  <Edit2 size={13} /> Modificar Datos Base de la Reserva
+                </h4>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Fecha</label>
+                  <input
+                    type="date"
+                    required
+                    value={editForm.date}
+                    onChange={e => setEditForm(prev => ({ ...prev, date: e.target.value }))}
+                    className="w-full px-2.5 py-2 text-xs font-bold rounded-xl border border-border bg-background text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Hora</label>
+                  <input
+                    type="time"
+                    required
+                    value={editForm.time}
+                    onChange={e => setEditForm(prev => ({ ...prev, time: e.target.value }))}
+                    className="w-full px-2.5 py-2 text-xs font-bold rounded-xl border border-border bg-background text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Duración (min)</label>
+                  <select
+                    value={editForm.durationMinutes}
+                    onChange={e => setEditForm(prev => ({ ...prev, durationMinutes: Number(e.target.value) || 45 }))}
+                    className="w-full px-2.5 py-2 text-xs font-bold rounded-xl border border-border bg-background text-foreground"
+                  >
+                    <option value={15}>15 min</option>
+                    <option value={30}>30 min</option>
+                    <option value={45}>45 min</option>
+                    <option value={60}>60 min</option>
+                    <option value={90}>90 min</option>
+                    <option value={120}>120 min</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Doctor / Especialista</label>
+                  <select
+                    value={editForm.employeeId}
+                    onChange={e => setEditForm(prev => ({ ...prev, employeeId: e.target.value }))}
+                    className="w-full px-2.5 py-2 text-xs font-bold rounded-xl border border-border bg-background text-foreground"
+                  >
+                    <option value="">Sin Asignar</option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>{emp.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Precio ($ USD)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={editForm.price}
+                    onChange={e => setEditForm(prev => ({ ...prev, price: Math.max(0, Number(e.target.value) || 0) }))}
+                    className="w-full px-2.5 py-2 text-xs font-bold rounded-xl border border-border bg-background text-foreground"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Procedimiento / Servicio</label>
+                <input
+                  type="text"
+                  value={editForm.serviceName}
+                  onChange={e => setEditForm(prev => ({ ...prev, serviceName: e.target.value }))}
+                  placeholder="Ej: Consulta Prenatal + Ecosonograma"
+                  className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-border bg-background text-foreground"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Observaciones</label>
+                <textarea
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={e => setEditForm(prev => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Notas clínicas o administrativas de la cita..."
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-border bg-background text-foreground"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={() => setIsEditingDetails(false)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdating}
+                  className="px-4 py-1.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs disabled:opacity-50"
+                >
+                  {isUpdating ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
+          )}
           {/* Main Info */}
           <div className="bg-slate-50 dark:bg-slate-900/60 border border-border p-4 rounded-2xl space-y-4">
             {/* Paciente y Doctor */}
@@ -637,17 +945,48 @@ export function AppointmentDetailsModal({
                       className="text-[11px] font-bold px-2 py-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 outline-none"
                       onChange={async (e) => {
                         const empId = e.target.value;
-                        if (!empId) return;
+                        if (!empId || !currentTenant?.id || !effectiveActor?.email) return;
                         const emp = employees.find((x) => x.id === empId);
-                        if (!emp || !onUpdateMetadata) return;
+                        if (!emp) return;
                         try {
                           setIsUpdating(true);
-                          await onUpdateMetadata(appointment.id, {
-                            ...appointment.metadata,
+                          const detailsPayload = {
                             employee_id: emp.id,
                             employee_name: emp.name,
-                            color: (emp.metadata as any)?.color || appointment.metadata?.color,
-                          });
+                          };
+                          let res: any = null;
+                          try {
+                            res = await updateAppointmentDetailsAction(appointment.id, currentTenant.id, detailsPayload, effectiveActor);
+                          } catch {}
+                          if (!res || !res.success) {
+                            const resp = await fetch('/api/appointments/update', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                action: 'details',
+                                id: appointment.id,
+                                tenantId: currentTenant.id,
+                                actor: effectiveActor,
+                                payload: detailsPayload,
+                              }),
+                            });
+                            res = await resp.json().catch(() => ({}));
+                          }
+                          if (res?.success) {
+                            onAppointmentUpdated?.({
+                              id: appointment.id,
+                              employee_id: emp.id,
+                              employee_name: emp.name,
+                              metadata: {
+                                ...appointment.metadata,
+                                employee_name: emp.name,
+                                color: (emp.metadata as any)?.color || appointment.metadata?.color,
+                              },
+                            });
+                            toast({ variant: 'success', title: 'Especialista asignado', description: `Asignado a ${emp.name}` });
+                          } else {
+                            toast({ variant: 'error', title: 'Error', description: res?.error || 'No se pudo asignar el especialista.' });
+                          }
                         } finally {
                           setIsUpdating(false);
                         }

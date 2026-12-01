@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { updateBookingConfigAction } from '@/app/actions/booking';
 import { useToast } from '@/components/core/ToastProvider';
 import { useERPStore } from '@/store/useERPStore';
@@ -35,10 +35,16 @@ export function BookingConfigModal({
   tenant: any; 
 }) {
   const { toast } = useToast();
-  const { setCurrentTenant } = useERPStore();
+  const { setCurrentTenant, session } = useERPStore();
   const actor = useActionActor();
+  const effectiveActor = actor || (session?.userEmail ? {
+    email: session.userEmail,
+    role: session.role || 'owner',
+    token: session.token,
+  } : null);
   const [isSaving, setIsSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<'qr' | 'schedule' | 'courts' | 'theme' | 'whatsapp'>('qr');
+  const initializedForOpenRef = useRef<string | null>(null);
   const initialEnableCourts = Boolean(
     tenant?.metadata?.features?.use_sports_courts === true ||
     tenant?.metadata?.booking_settings?.enable_courts === true
@@ -71,37 +77,44 @@ export function BookingConfigModal({
   const [settings, setSettings] = useState(defaultSettings);
 
   useEffect(() => {
-    if (isOpen) {
-      if (tenant?.metadata) {
-        const dbSettings = tenant.metadata.booking_settings || {};
-        const publicTheme = tenant.metadata.public_theme || {};
-        const courtsEnabled = Boolean(
-          tenant.metadata?.features?.use_sports_courts === true ||
-          dbSettings?.enable_courts === true
-        );
-        setEnableCourts(courtsEnabled);
-        if (Array.isArray(tenant.metadata?.courts)) {
-          setCourts(tenant.metadata.courts);
-        }
-        
-        setSettings({
-          intervalMinutes: dbSettings.intervalMinutes || defaultSettings.intervalMinutes,
-          maxDaysInAdvance: dbSettings.maxDaysInAdvance || defaultSettings.maxDaysInAdvance,
-          whatsappNumber: dbSettings.whatsappNumber || (tenant.metadata as any)?.phone || (tenant as any)?.phone || defaultSettings.whatsappNumber,
-          whatsappRoutingMode: dbSettings.whatsappRoutingMode || defaultSettings.whatsappRoutingMode,
-          resourceName: dbSettings.resourceName || defaultSettings.resourceName,
-          whatsappMessageTemplate: dbSettings.whatsappMessageTemplate || defaultSettings.whatsappMessageTemplate,
-          themeBg: publicTheme.bgColor || defaultSettings.themeBg,
-          themeBtn: publicTheme.btnColor || defaultSettings.themeBtn,
-          showPricesOnBookingPage: dbSettings.showPricesOnBookingPage !== false,
-          noPriceLabel: dbSettings.noPriceLabel || defaultSettings.noPriceLabel,
-          logoUrl: dbSettings.logoUrl || publicTheme.logoUrl || (tenant.metadata as any)?.logo_url || '',
-          headerTitle: dbSettings.headerTitle || '',
-          headerSubtitle: dbSettings.headerSubtitle || ''
-        });
-      } else {
-        setSettings(defaultSettings);
+    if (!isOpen) {
+      initializedForOpenRef.current = null;
+      return;
+    }
+
+    const openKey = `${tenant?.id || 'none'}`;
+    if (initializedForOpenRef.current === openKey) return;
+    initializedForOpenRef.current = openKey;
+
+    if (tenant?.metadata) {
+      const dbSettings = tenant.metadata.booking_settings || {};
+      const publicTheme = tenant.metadata.public_theme || {};
+      const courtsEnabled = Boolean(
+        tenant.metadata?.features?.use_sports_courts === true ||
+        dbSettings?.enable_courts === true
+      );
+      setEnableCourts(courtsEnabled);
+      if (Array.isArray(tenant.metadata?.courts)) {
+        setCourts(tenant.metadata.courts);
       }
+      
+      setSettings({
+        intervalMinutes: dbSettings.intervalMinutes || defaultSettings.intervalMinutes,
+        maxDaysInAdvance: dbSettings.maxDaysInAdvance || defaultSettings.maxDaysInAdvance,
+        whatsappNumber: dbSettings.whatsappNumber || (tenant.metadata as any)?.phone || (tenant as any)?.phone || defaultSettings.whatsappNumber,
+        whatsappRoutingMode: dbSettings.whatsappRoutingMode || defaultSettings.whatsappRoutingMode,
+        resourceName: dbSettings.resourceName || defaultSettings.resourceName,
+        whatsappMessageTemplate: dbSettings.whatsappMessageTemplate || defaultSettings.whatsappMessageTemplate,
+        themeBg: publicTheme.bgColor || defaultSettings.themeBg,
+        themeBtn: publicTheme.btnColor || defaultSettings.themeBtn,
+        showPricesOnBookingPage: dbSettings.showPricesOnBookingPage !== false,
+        noPriceLabel: dbSettings.noPriceLabel || defaultSettings.noPriceLabel,
+        logoUrl: dbSettings.logoUrl || publicTheme.logoUrl || (tenant.metadata as any)?.logo_url || '',
+        headerTitle: dbSettings.headerTitle || '',
+        headerSubtitle: dbSettings.headerSubtitle || ''
+      });
+    } else {
+      setSettings(defaultSettings);
     }
   }, [isOpen, tenant]);
 
@@ -111,44 +124,94 @@ export function BookingConfigModal({
   const bookingPublicUrl = `${typeof window !== 'undefined' ? window.location.origin : 'https://saascore-erp.vercel.app'}/reservas/${bookingSlugOrId}`;
 
   const handleSave = async () => {
-    setIsSaving(true);
-    const payload = {
-      intervalMinutes: Number(settings.intervalMinutes) || 30,
-      maxDaysInAdvance: Number(settings.maxDaysInAdvance) || 14,
-      whatsappNumber: settings.whatsappNumber,
-      whatsappRoutingMode: settings.whatsappRoutingMode || 'employee_first',
-      resourceName: settings.resourceName || 'Profesional',
-      whatsappMessageTemplate: settings.whatsappMessageTemplate,
-      showPricesOnBookingPage: settings.showPricesOnBookingPage,
-      noPriceLabel: settings.noPriceLabel || 'A convenir',
-      logoUrl: settings.logoUrl.trim(),
-      headerTitle: settings.headerTitle.trim(),
-      headerSubtitle: settings.headerSubtitle.trim(),
-      enable_courts: enableCourts,
-      courts: enableCourts ? courts : [],
-      publicTheme: {
-        bgColor: normalizeHexColor(settings.themeBg, '#ffffff'),
-        btnColor: normalizeHexColor(settings.themeBtn, '#0B3B24'),
-        logoUrl: settings.logoUrl.trim()
-      }
-    };
-    
-    if (!actor) {
-      toast({ variant: 'error', title: 'Error de autenticación', description: 'No se detectó una sesión activa.' });
-      setIsSaving(false);
+    if (!tenant?.id) {
+      toast({ variant: 'error', title: 'Empresa no detectada', description: 'Recarga la página para restaurar la empresa activa.' });
+      return;
+    }
+    if (!effectiveActor?.email) {
+      toast({ variant: 'error', title: 'Error de autenticación', description: 'No se detectó una sesión activa. Por favor recarga la página.' });
       return;
     }
 
-    const result = await updateBookingConfigAction(tenant.id, payload, actor);
-    
-    if (result.success && result.metadata) {
-      setCurrentTenant({ ...tenant, metadata: result.metadata });
-      toast({ variant: 'success', title: 'Configuración Guardada', description: 'Las preferencias han sido actualizadas.' });
-      onClose();
-    } else {
-      toast({ variant: 'error', title: 'Error', description: 'No se pudo guardar la configuración.' });
+    setIsSaving(true);
+    try {
+      const payload = {
+        intervalMinutes: Number(settings.intervalMinutes) || 30,
+        maxDaysInAdvance: Number(settings.maxDaysInAdvance) || 14,
+        whatsappNumber: settings.whatsappNumber,
+        whatsappRoutingMode: settings.whatsappRoutingMode || 'employee_first',
+        resourceName: settings.resourceName || 'Profesional',
+        whatsappMessageTemplate: settings.whatsappMessageTemplate,
+        showPricesOnBookingPage: Boolean(settings.showPricesOnBookingPage),
+        noPriceLabel: settings.noPriceLabel || 'A convenir',
+        logoUrl: settings.logoUrl.trim(),
+        headerTitle: settings.headerTitle.trim(),
+        headerSubtitle: settings.headerSubtitle.trim(),
+        enable_courts: enableCourts,
+        courts: enableCourts ? courts : [],
+        publicTheme: {
+          bgColor: normalizeHexColor(settings.themeBg, '#ffffff'),
+          btnColor: normalizeHexColor(settings.themeBtn, '#0B3B24'),
+          logoUrl: settings.logoUrl.trim()
+        }
+      };
+
+      let result: any = null;
+      let primaryError = '';
+
+      // 1. Intento primario vía Server Action con timeout defensivo (12s) para nunca congelar el botón
+      try {
+        result = await Promise.race([
+          updateBookingConfigAction(tenant.id, payload, effectiveActor),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Tiempo de espera agotado en Server Action')), 12000))
+        ]);
+      } catch (saErr: any) {
+        primaryError = saErr?.message || 'Error de comunicación en Server Action';
+      }
+
+      // 2. Canal de contingencia REST si la Server Action falló o fue interrumpida
+      if (!result || !result.success) {
+        try {
+          const resp = await fetch('/api/booking/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tenantId: tenant.id,
+              settings: payload,
+              actor: effectiveActor,
+            }),
+          });
+          const restJson = await resp.json().catch(() => ({}));
+          if (resp.ok && restJson?.success) {
+            result = restJson;
+          } else if (!result?.error && restJson?.error) {
+            result = restJson;
+          }
+        } catch (restErr: any) {
+          if (!primaryError) primaryError = restErr?.message || 'Error de red';
+        }
+      }
+
+      if (result?.success && result?.metadata) {
+        setCurrentTenant({ ...tenant, metadata: result.metadata });
+        toast({ variant: 'success', title: 'Configuración Guardada', description: 'Las preferencias y visibilidad de precios han sido actualizadas.' });
+        onClose();
+      } else {
+        toast({
+          variant: 'error',
+          title: 'No se pudo guardar',
+          description: result?.error || primaryError || 'Verifica tu conexión o recarga la sesión e intenta de nuevo.'
+        });
+      }
+    } catch (err: any) {
+      toast({
+        variant: 'error',
+        title: 'Error inesperado',
+        description: err?.message || 'Ocurrió un fallo al guardar la configuración.'
+      });
+    } finally {
+      setIsSaving(false);
     }
-    setIsSaving(false);
   };
 
   return (
