@@ -11,7 +11,7 @@ import { DEFAULT_ENABLED_MODULES } from '@/lib/core/kernel/moduleRegistry';
 import { getResolvedSupabaseUrl, getResolvedAnonKey } from '@/lib/supabaseConfig';
 import { normalizeHexColor } from '@/lib/theme/colorUtils';
 
-export const DEFAULT_FISCAL_SETTINGS = {
+const DEFAULT_FISCAL_SETTINGS = {
   taxes_enabled: false,
   region: 'exento_salud',
   tax_rate: 0,

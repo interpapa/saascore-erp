@@ -1693,17 +1693,19 @@ export default function BookingClient({
             className="px-6 py-10 md:px-12 md:py-14 lg:py-16 relative transition-colors shadow-xs"
             style={{ backgroundColor: appliedBtn, color: btnTextColor }}
           >
-            <button 
-              onClick={() => {
-                setSelectedService(null);
-                setStep(1);
-              }} 
-              className="absolute top-6 left-6 p-2.5 rounded-full transition-colors border border-white/20"
-              style={{ backgroundColor: 'rgba(255,255,255,0.15)', color: btnTextColor }}
-              title="Volver a los procedimientos"
-            >
-              <ArrowLeft size={20} />
-            </button>
+            {uniqueServices.length > 1 && (
+              <button 
+                onClick={() => {
+                  setSelectedService(null);
+                  setStep(1);
+                }} 
+                className="absolute top-6 left-6 p-2.5 rounded-full transition-colors border border-white/20"
+                style={{ backgroundColor: 'rgba(255,255,255,0.15)', color: btnTextColor }}
+                title="Volver a los procedimientos"
+              >
+                <ArrowLeft size={20} />
+              </button>
+            )}
 
             <div className="max-w-5xl mx-auto mt-4 flex items-center gap-4">
               {settings.logoUrl && (

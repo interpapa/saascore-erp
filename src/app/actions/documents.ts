@@ -818,5 +818,3 @@ export async function recordFiscalRetentionVoucherAction(
   return await _recordFiscalRetentionVoucherAction(params, tenantId, actor);
 }
 
-export type { CreateProvidencia00093InvoiceInput };
-

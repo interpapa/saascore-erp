@@ -87,6 +87,7 @@
   - Nunca depender exclusivamente de `window.open` asíncrono: mostrar siempre una pantalla de confirmación con enlace `<a href={whatsappUrl} target="_blank" rel="noopener noreferrer">` accionable por clic directo.
   - Todo botón con estado de carga (`isSaving`) DEBE envolver su lógica en `try/catch/finally` con timeout y fallback REST.
   - Verificar explícitamente con `tsc --noEmit` cada archivo editado aunque `next.config.ts` tenga `ignoreBuildErrors: true`.
+  - **Cero objetos o re-exportaciones de tipos en archivos `'use server'`:** En Next.js 16 (Turbopack), tanto `export const OBJETO = { ... }` (`DEFAULT_FISCAL_SETTINGS` en `tenant.ts`) como `export type { MiTipo }` (`documents.ts`) rompen `ensureServerEntryExports` en tiempo de ejecución (`found object` o `ReferenceError`), tumbando el chunk compartido de Server Actions. Solo exportar `async function`, o `export interface` / `export type X = ...` declarados en el propio archivo.
 
 ---
 

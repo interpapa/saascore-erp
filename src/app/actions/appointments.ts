@@ -51,8 +51,13 @@ function isMissingTableError(error: any): boolean {
 function isMissingColumnError(error: any): boolean {
   if (!error) return false;
   const code = (error as any).code || '';
-  const msg = (error as any).message || '';
-  return code === '42703' || (msg.includes('column') && msg.includes('does not exist'));
+  const msg = String((error as any).message || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('schema cache') ||
+    (msg.includes('column') && msg.includes('does not exist'))
+  );
 }
 
 async function assertCalendarOrDentalEnabled(tenantId: string) {
@@ -913,9 +918,8 @@ export async function updateAppointmentDetailsAction(
     if (updates.service_id !== undefined) updatePayload.service_id = sanitizeUUID(updates.service_id) || null;
     if (updates.notes !== undefined) updatePayload.notes = updates.notes;
 
-    // Guardar columnas opcionales (service_name / employee_name) solo si existen en esquema
+    // Guardar service_name si existe la columna (employee_name se almacena en metadata + join por employee_id)
     if (updates.service_name !== undefined) updatePayload.service_name = updates.service_name;
-    if (updates.employee_name !== undefined) updatePayload.employee_name = updates.employee_name;
 
     let { data: updatedRow, error: updateErr } = await supabaseAdmin
       .from('appointments')
@@ -927,7 +931,6 @@ export async function updateAppointmentDetailsAction(
 
     if (updateErr && isMissingColumnError(updateErr)) {
       delete updatePayload.service_name;
-      delete updatePayload.employee_name;
       const retry = await supabaseAdmin
         .from('appointments')
         .update(updatePayload)
