@@ -35,6 +35,8 @@ import {
 import { useToast } from '@/components/core/ToastProvider';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
+import { TenantAccountingSettings, AccountingBusinessProfile } from '@/types/accounting';
+import { DEFAULT_TENANT_ACCOUNTING_SETTINGS, ACCOUNTING_PROFILE_LABELS } from '@/lib/core/accounting/chartOfAccounts';
 
 const ALL_MODULES = [
   // Comercial & Finanzas
@@ -123,6 +125,11 @@ export default function TenantAdminPage() {
     igtf_rate: 3,
   });
 
+  // Gobernanza de Balances Contables Adaptables por Empresa
+  const [accountingSettings, setAccountingSettings] = useState<TenantAccountingSettings>(
+    DEFAULT_TENANT_ACCOUNTING_SETTINGS
+  );
+
   // Gestión de Usuarios del Tenant
   const [users, setUsers] = useState<any[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
@@ -170,8 +177,16 @@ export default function TenantAdminPage() {
       return true;
     }
 
+    const initialAccounting = {
+      ...DEFAULT_TENANT_ACCOUNTING_SETTINGS,
+      ...(tenant.metadata?.accounting_settings || {}),
+    };
+    if (JSON.stringify(accountingSettings) !== JSON.stringify(initialAccounting)) {
+      return true;
+    }
+
     return false;
-  }, [tenant, name, subscriptionPlan, status, activeModules, featureFlags, fiscalSettings]);
+  }, [tenant, name, subscriptionPlan, status, activeModules, featureFlags, fiscalSettings, accountingSettings]);
 
   useEffect(() => {
     if ((session?.userEmail || actor?.email) && id) {
@@ -214,6 +229,11 @@ export default function TenantAdminPage() {
         tax_rate: typeof tenantFiscal.tax_rate === 'number' ? tenantFiscal.tax_rate : (result.tenant.metadata?.tax_rate || 0),
         enable_igtf: Boolean(tenantFiscal.enable_igtf),
         igtf_rate: typeof tenantFiscal.igtf_rate === 'number' ? tenantFiscal.igtf_rate : 3,
+      });
+
+      setAccountingSettings({
+        ...DEFAULT_TENANT_ACCOUNTING_SETTINGS,
+        ...(result.tenant.metadata?.accounting_settings || {}),
       });
     } else if (result.error) {
       toast({ variant: 'error', title: 'Error de lectura', description: result.error });
@@ -370,7 +390,12 @@ export default function TenantAdminPage() {
         token = token || data.session?.access_token;
       } catch {}
     }
-    const activeActor = actor || { email: email || 'admin@rendo.com', role: 'superadmin' as const, token };
+    if (!email) {
+      toast({ variant: 'error', title: 'Sesión requerida', description: 'Inicia sesión nuevamente para guardar.' });
+      setIsSaving(false);
+      return;
+    }
+    const activeActor = actor || { email, role: 'superadmin' as const, token };
     
     const finalModules = activeModules;
 
@@ -379,6 +404,7 @@ export default function TenantAdminPage() {
       features: featureFlags,
       active_modules: finalModules,
       fiscal_settings: fiscalSettings,
+      accounting_settings: accountingSettings,
       tax_rate: fiscalSettings.taxes_enabled ? fiscalSettings.tax_rate : 0
     };
 
@@ -673,6 +699,64 @@ export default function TenantAdminPage() {
           <span>
             Los cambios guardados aquí se sincronizan inmediatamente con el motor POS, la generación de comprobantes digitales Prov. 00093 y el Libro de Ventas NIIF.
           </span>
+        </div>
+
+        {/* Control de Balances y Perfil Contable por Empresa */}
+        <div className="pt-4 border-t border-border/60 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-foreground">Balances Contables Adaptables (Quitar / Poner)</h4>
+              <p className="text-[11px] text-muted-foreground">
+                Define qué balances existen para esta empresa y adapta el Plan Único de Cuentas a su rubro.
+              </p>
+            </div>
+            <select
+              value={accountingSettings.business_profile}
+              onChange={(e) =>
+                setAccountingSettings((prev) => ({
+                  ...prev,
+                  business_profile: e.target.value as AccountingBusinessProfile,
+                }))
+              }
+              className="bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-foreground"
+            >
+              {(Object.keys(ACCOUNTING_PROFILE_LABELS) as AccountingBusinessProfile[]).map((k) => (
+                <option key={k} value={k}>
+                  {ACCOUNTING_PROFILE_LABELS[k].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {(
+              [
+                ['balances_visible', 'Mostrar Saldos / Balances'],
+                ['enable_trial_balance', 'Balance de Comprobación'],
+                ['enable_balance_sheet', 'Balance General NIIF'],
+                ['enable_income_statement', 'Estado de Resultados'],
+                ['enable_bank_feed', 'Tarjetas Bancarias Móvil'],
+                ['hide_zero_accounts', 'Ocultar Cuentas en $0.00'],
+              ] as const
+            ).map(([k, label]) => {
+              const on = Boolean(accountingSettings[k]);
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setAccountingSettings((prev) => ({ ...prev, [k]: !prev[k] }))}
+                  className={`p-3 rounded-xl border text-left text-xs font-bold flex items-center justify-between transition-all ${
+                    on
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-muted/40 border-border text-muted-foreground'
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span>{on ? 'ON' : 'OFF'}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

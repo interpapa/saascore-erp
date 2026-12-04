@@ -7,6 +7,8 @@ import { validateUserTenantAccess } from '@/lib/core/tenantSecurity';
 import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import { revalidatePath } from 'next/cache';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
+import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import Decimal from 'decimal.js';
 
 export interface CashMovement {
   id: string;
@@ -397,9 +399,10 @@ export async function recordCashMovementAction(
       actor_email: actor.email
     };
 
-    // Si es una salida (egreso / gasto menor), crear documento de compra en el módulo de compras
+    // Si es una salida (egreso / gasto menor), registrar documento y asiento NIIF real (5.2.09 vs 1.1.01.01, nunca AP falso)
     if (type === 'out') {
       try {
+        const cleanOutAmt = new Decimal(safeUSD).toDecimalPlaces(2).toNumber();
         const { data: purchaseDoc } = await supabaseAdmin
           .from('documents')
           .insert([{
@@ -408,12 +411,13 @@ export async function recordCashMovementAction(
             type: 'purchase_order',
             status: 'paid',
             document_number: `GAS-${Date.now().toString().slice(-6)}`,
-            subtotal_amount: safeUSD,
+            subtotal_amount: cleanOutAmt,
             tax_amount: 0,
-            total_amount: safeUSD,
+            total_amount: cleanOutAmt,
             notes: `Caja Chica POS: ${reason.trim()}`,
             metadata: {
               category: 'caja_chica',
+              payment_source: 'cash',
               movement_id: movement.id,
               session_id: openSession.id,
               amount_ves: safeVES,
@@ -428,8 +432,51 @@ export async function recordCashMovementAction(
         if (purchaseDoc?.id) {
           movement.document_id = purchaseDoc.id;
         }
+
+        const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
+        if (contCheck.authorized && cleanOutAmt > 0) {
+          const outLines = [
+            {
+              account_code: '5.2.09',
+              account_name: 'Papelería, Suministros de Oficina y Gastos Menores',
+              debit: cleanOutAmt,
+              credit: 0,
+            },
+            {
+              account_code: '1.1.01.01',
+              account_name: 'Caja Principal (Efectivo USD)',
+              debit: 0,
+              credit: cleanOutAmt,
+            },
+          ];
+          const kRes = await createKernelJournalEntry({
+            tenant_id: tenantId,
+            document_id: purchaseDoc?.id,
+            entry_date: new Date().toISOString(),
+            description: `Egreso Caja Chica: ${reason.trim()}`,
+            lines: outLines,
+          });
+          if (!kRes.success) {
+            await supabaseAdmin.from('documents').insert([{
+              tenant_id: tenantId,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-CC-${Date.now().toString().slice(-6)}`,
+              subtotal_amount: cleanOutAmt,
+              tax_amount: 0,
+              total_amount: cleanOutAmt,
+              metadata: {
+                actual_type: 'journal_entry',
+                source_document_id: purchaseDoc?.id,
+                notes: `Egreso Caja Chica: ${reason.trim()}`,
+                journal_lines: outLines,
+                timestamp: new Date().toISOString(),
+              }
+            }]);
+          }
+        }
       } catch (docErr) {
-        console.warn('Advertencia al registrar gasto en compras:', docErr);
+        console.warn('Advertencia al registrar gasto en compras/contabilidad:', docErr);
       }
     }
 
@@ -898,56 +945,152 @@ export async function voidSaleAction(
       }
     }
 
-    // 4. Extorno contable si Contabilidad está activa
+    // 4. Extorno contable completo NIIF (respetando método original: Zelle/Binance/Banco/Caja y recargos IGTF)
     try {
       const contabilidadCheck = await assertModuleEnabled(tenantId, 'contabilidad');
       if (contabilidadCheck.authorized) {
-        const invTotal = Number(invoice.total_amount || 0);
-        const invSubtotal = Number(invoice.subtotal_amount || invTotal);
-        const invTax = Number(invoice.tax_amount || 0);
+        const invTotal = new Decimal(Number(invoice.total_amount || 0)).toDecimalPlaces(2).toNumber();
+        const invSubtotal = new Decimal(Number(invoice.subtotal_amount || invTotal)).toDecimalPlaces(2).toNumber();
+        const invTax = new Decimal(Number(invoice.tax_amount || 0)).toDecimalPlaces(2).toNumber();
 
-        const extornoLines = [
+        const getRevFundAcc = (method: string) => {
+          const m = String(method || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+          if (m === 'credit' || m === 'credito') return { code: '1.1.02.01', name: 'Clientes Nacionales / Comerciales por Cobrar (AR)' };
+          if (['binance', 'binance_pay', 'usdt', 'crypto', 'cripto'].includes(m)) return { code: '1.1.01.04', name: 'Billeteras Digitales y Cripto (Binance / USDT)' };
+          if (m === 'zelle') return { code: '1.1.01.03', name: 'Cuentas Bancarias y Digitales en Divisas (Zelle / USD)' };
+          if (m === 'cash_ves') return { code: '1.1.01.06', name: 'Caja Efectivo Moneda Local (Bs)' };
+          if (['card', 'tarjeta', 'transfer', 'transferencia', 'pago_movil', 'pagomovil', 'pos', 'bank', 'punto'].includes(m)) {
+            return { code: '1.1.01.02', name: 'Bancos Nacionales (Pago Móvil / Transferencias / POS)' };
+          }
+          return { code: '1.1.01.01', name: 'Caja Principal (Efectivo USD)' };
+        };
+
+        const extornoLines: Array<{ account_code: string; account_name: string; debit: number; credit: number }> = [
           {
             account_code: '4.1.09',
             account_name: '(-) Devoluciones, Rebajas y Descuentos en Ventas',
             debit: invSubtotal,
-            credit: 0
-          }
+            credit: 0,
+          },
         ];
+
         if (invTax > 0) {
           extornoLines.push({
             account_code: '2.1.02.01',
             account_name: 'Débito Fiscal IVA Anulado',
             debit: invTax,
-            credit: 0
+            credit: 0,
           });
         }
-        extornoLines.push({
-          account_code: isCredit ? '1.1.02.01' : '1.1.01.01',
-          account_name: isCredit ? 'Clientes Nacionales (AR)' : 'Caja Principal (Efectivo)',
-          debit: 0,
-          credit: invTotal
+
+        // Revertir IGTF u otros recargos si aplicaron en la factura original
+        const rawSurcharges = invoice.metadata?.tax_details?.surcharges;
+        if (Array.isArray(rawSurcharges)) {
+          let igtfAmt = new Decimal(0);
+          let otherAmt = new Decimal(0);
+          for (const s of rawSurcharges) {
+            const amt = new Decimal(Number(s.amount || 0));
+            if (amt.greaterThan(0)) {
+              if (String(s.name || '').toLowerCase().includes('igtf')) igtfAmt = igtfAmt.plus(amt);
+              else otherAmt = otherAmt.plus(amt);
+            }
+          }
+          if (igtfAmt.greaterThan(0)) {
+            extornoLines.push({
+              account_code: '2.1.02.03',
+              account_name: 'IGTF por Pagar Anulado',
+              debit: igtfAmt.toDecimalPlaces(2).toNumber(),
+              credit: 0,
+            });
+          }
+          if (otherAmt.greaterThan(0)) {
+            extornoLines.push({
+              account_code: '2.1.02.02',
+              account_name: 'Recargos Fiscales Anulados',
+              debit: otherAmt.toDecimalPlaces(2).toNumber(),
+              credit: 0,
+            });
+          }
+        }
+
+        const totalDeb = extornoLines.reduce((s, l) => s.plus(l.debit), new Decimal(0)).toDecimalPlaces(2);
+        const residualDiff = new Decimal(invTotal).minus(totalDeb);
+        if (residualDiff.greaterThan(0.01)) {
+          extornoLines.push({
+            account_code: '2.1.02.03',
+            account_name: 'Ajuste Tributario / IGTF Anulado',
+            debit: residualDiff.toDecimalPlaces(2).toNumber(),
+            credit: 0,
+          });
+        }
+
+        if (paymentMethod === 'mixed' && payments.length > 0) {
+          let credited = new Decimal(0);
+          for (const p of payments) {
+            if (p.is_installment) continue;
+            const pAmt = new Decimal(Number(p.amount || 0)).toDecimalPlaces(2);
+            if (pAmt.greaterThan(0)) {
+              const acc = getRevFundAcc(p.method);
+              credited = credited.plus(pAmt);
+              extornoLines.push({
+                account_code: acc.code,
+                account_name: acc.name,
+                debit: 0,
+                credit: pAmt.toNumber(),
+              });
+            }
+          }
+          const rem = new Decimal(invTotal).minus(credited);
+          if (rem.abs().greaterThan(0.01)) {
+            const acc = getRevFundAcc('cash_usd');
+            extornoLines.push({
+              account_code: acc.code,
+              account_name: acc.name,
+              debit: 0,
+              credit: Math.max(0, rem.toDecimalPlaces(2).toNumber()),
+            });
+          }
+        } else {
+          const acc = getRevFundAcc(isCredit ? 'credit' : paymentMethod);
+          extornoLines.push({
+            account_code: acc.code,
+            account_name: acc.name,
+            debit: 0,
+            credit: invTotal,
+          });
+        }
+
+        const kExtorno = await createKernelJournalEntry({
+          tenant_id: tenantId,
+          document_id: invoice.id,
+          entry_date: new Date().toISOString(),
+          description: `Extorno Factura ${invoice.document_number}: ${reason.trim()}`,
+          lines: extornoLines,
         });
 
-        await supabaseAdmin.from('documents').insert([{
-          tenant_id: tenantId,
-          entity_id: invoice.entity_id,
-          type: 'journal_entry',
-          status: 'posted',
-          document_number: `JE-EXT-${invoice.document_number}`,
-          subtotal_amount: invTotal,
-          tax_amount: 0,
-          total_amount: invTotal,
-          metadata: {
-            actual_type: 'journal_entry',
-            is_extorno: true,
-            notes: `Extorno por Anulación de Factura ${invoice.document_number}: ${reason.trim()}`,
-            source_document_id: invoice.id,
-            reversal_of: invoice.document_number,
-            journal_lines: extornoLines,
-            timestamp: new Date().toISOString()
-          }
-        }]);
+        if (!kExtorno.success) {
+          await supabaseAdmin.from('documents').insert([{
+            tenant_id: tenantId,
+            entity_id: invoice.entity_id,
+            type: 'invoice',
+            status: 'posted',
+            document_number: `JE-EXT-${invoice.document_number}`,
+            subtotal_amount: invTotal,
+            tax_amount: 0,
+            total_amount: invTotal,
+            metadata: {
+              actual_type: 'journal_entry',
+              is_reversal: true,
+              is_extorno: true,
+              notes: `Extorno por Anulación de Factura ${invoice.document_number}: ${reason.trim()}`,
+              source_document_id: invoice.id,
+              reversal_of: invoice.document_number,
+              payment_method: paymentMethod || 'cash_usd',
+              journal_lines: extornoLines,
+              timestamp: new Date().toISOString(),
+            },
+          }]);
+        }
       }
     } catch (extornoErr) {
       console.warn('[voidSaleAction] Advertencia en extorno contable:', extornoErr);

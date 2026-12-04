@@ -20,8 +20,10 @@
   - `phone`, `address`, `logo_url`: Datos de contacto y branding.
   - `printer_paper_width`: Ancho de ticket POS (`"80mm"` o `"58mm"`).
   - `mobile_dock_modules`: Array de slugs (hasta 3) anclados al dock móvil inferior.
-  - `fiscal_settings`: `{ taxes_enabled: boolean, region: string, tax_rate: number, enable_igtf: boolean, igtf_rate: number }`.
+  - `fiscal_settings` / `tax_config`: `{ taxes_enabled: boolean, region: string, tax_rate: number, enable_igtf: boolean, igtf_rate: number }`.
+  - `accounting_settings`: `{ business_profile: AccountingBusinessProfile, balances_visible: boolean, enable_trial_balance: boolean, enable_balance_sheet: boolean, enable_income_statement: boolean, enable_bank_feed: boolean, enable_bimoneda_bs: boolean, hide_zero_accounts: boolean, trial_balance_columns: '4_classic' | '6_niif', disabled_account_codes: string[] }` (adaptabilidad contable y toggle de balances por empresa).
   - `tax_rate`: Número (tasa de impuesto general si está habilitada).
+  - `owner_email`: Correo canónico del propietario principal de la empresa.
 * **`created_at`**, **`updated_at`** `TIMESTAMPTZ`
 
 ### 2. `user_tenants` (Membresía & RBAC)
@@ -117,16 +119,16 @@
 * **`tax_amount`** `NUMERIC(15, 2) NOT NULL DEFAULT 0.00`
 
 ### 7. `journal_entries` & `journal_entry_lines` (Libro Mayor NIIF)
-* **`journal_entries`**: Encabezado del asiento contable (`entry_date`, `description`, `total_debit`, `total_credit`).
-* **`journal_entry_lines`**: Líneas de doble partida (`account_code`, `account_name`, `debit`, `credit`, `description`).
-* **Cuentas Principales (`chartOfAccounts.ts`):**
-  - `1.1.01.01–07`: Caja Efectivo USD/Bs, Bancos Nacionales, Zelle USD, Binance/USDT, Caja Chica, Fondos POS en Tránsito
+* **`journal_entries`**: Encabezado del asiento contable (`entry_date`, `description`, `total_debit`, `total_credit`, `document_id`, `status`). Nota: cuando el fallback inserta en `documents`, se guarda como `type: 'invoice'` con `metadata.actual_type = 'journal_entry'` para respetar el `CHECK` de esquema sin colisionar con facturas comerciales.
+* **`journal_entry_lines`**: Líneas de doble partida (`account_code`, `account_name`, `debit`, `credit`, `description`). No se permite imputar cuentas agrupadoras (`3.1`, `3.2`, `5.1`, `isHeader: true`).
+* **Cuentas Principales (`chartOfAccounts.ts` — 100+ cuentas NIIF adaptables por giro):**
+  - `1.1.01.01–07`: Caja Efectivo USD (`01`), Bancos Nacionales (`02`), Zelle USD (`03`), Binance/USDT (`04`), Caja Chica (`05`), Caja Efectivo Bs (`06`), Fondos POS en Tránsito (`07`)
   - `1.1.02.01–09`: Clientes Comerciales (AR), Pacientes/Seguros, Empleados y (-) Provisión NIIF 9
-  - `1.1.03.01–09`: Inventarios (Mercancías, Materias Primas, Insumos Clínicos, MRP en Proceso/Terminados)
-  - `1.1.04.01–06`: IVA Crédito Fiscal, Retenciones IVA por Compensar (`1.1.04.02`), Retenciones ISLR por Compensar (`1.1.04.03`), Anticipos
+  - `1.1.03.01–09`: Inventarios NIC 2 (Mercancías, Materias Primas, Insumos Clínicos, MRP en Proceso/Terminados)
+  - `1.1.04.01–06`: IVA Crédito Fiscal, Retenciones IVA/ISLR por Compensar, Anticipos a Proveedores
   - `1.2.01–02`: Propiedad, Planta y Equipo, Intangibles y Depreciación/Amortización Acumulada
   - `2.1.01–04 / 2.2`: Proveedores (AP), Honorarios por Pagar, IVA Débito (`2.1.02.01`), IGTF 3% (`2.1.02.03`), Retenciones por Enterar, Nómina/LOTTT (`2.1.03`)
-  - `3.x / 4.x / 5.x / 6.x`: Patrimonio, Ingresos + Contracuentas (`4.1.09`), Costos Directos (`5.1`), Gastos Operativos (`5.2`), Financieros/POS/Faltantes (`5.3`) y Cierre (`6.x`)
+  - `3.x / 4.x / 5.x / 6.x`: Patrimonio (`3.1.01` Capital, `3.1.02` Aportes, `3.2.01` Reserva Legal, `3.2.04` Utilidades Acumuladas), Ingresos (`4.1.01` Productos, `4.1.02` Servicios, `4.1.03` Suscripciones, `4.1.09` Devoluciones/Descuentos, `4.2.01` Dif. Cambiario), Costos (`5.1.01` Costo de Ventas AVCO, `5.1.04` Mermas), Gastos (`5.2.*` y `5.3.*` Financieros) y Cierre (`6.x`)
 
 ---
 

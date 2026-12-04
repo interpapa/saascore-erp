@@ -201,45 +201,49 @@ function CajaPageContent() {
 
 
 
-  // Carga de Carrito desde LocalStorage
+  // Carga y guardado de Carrito aislado por Empresa (tenantId)
   const isCartLoadedRef = useRef(false);
   useEffect(() => {
+    if (!currentTenant?.id) return;
+    isCartLoadedRef.current = false;
     try {
-      const stored = localStorage.getItem('Rendo_pos_cart');
-      if (stored) {
-        setTicketLines(JSON.parse(stored));
-      }
+      const cartKey = `Rendo_pos_cart:${currentTenant.id}`;
+      const stored = localStorage.getItem(cartKey);
+      setTicketLines(stored ? JSON.parse(stored) : []);
     } catch (e) {
       console.error('Error loading cart', e);
+      setTicketLines([]);
     } finally {
       isCartLoadedRef.current = true;
     }
-  }, []);
+  }, [currentTenant?.id]);
 
   useEffect(() => {
-    if (!isCartLoadedRef.current) return;
-    localStorage.setItem('Rendo_pos_cart', JSON.stringify(ticketLines));
-  }, [ticketLines]);
+    if (!isCartLoadedRef.current || !currentTenant?.id) return;
+    localStorage.setItem(`Rendo_pos_cart:${currentTenant.id}`, JSON.stringify(ticketLines));
+  }, [ticketLines, currentTenant?.id]);
 
-  // Carga de Tickets en Espera desde LocalStorage
+  // Carga y guardado de Tickets en Espera aislado por Empresa (tenantId)
   const isHeldLoadedRef = useRef(false);
   useEffect(() => {
+    if (!currentTenant?.id) return;
+    isHeldLoadedRef.current = false;
     try {
-      const storedHeld = localStorage.getItem('Rendo_pos_held_tickets');
-      if (storedHeld) {
-        setHeldTickets(JSON.parse(storedHeld));
-      }
+      const heldKey = `Rendo_pos_held_tickets:${currentTenant.id}`;
+      const storedHeld = localStorage.getItem(heldKey);
+      setHeldTickets(storedHeld ? JSON.parse(storedHeld) : []);
     } catch (e) {
       console.error('Error loading held tickets', e);
+      setHeldTickets([]);
     } finally {
       isHeldLoadedRef.current = true;
     }
-  }, []);
+  }, [currentTenant?.id]);
 
   useEffect(() => {
-    if (!isHeldLoadedRef.current) return;
-    localStorage.setItem('Rendo_pos_held_tickets', JSON.stringify(heldTickets));
-  }, [heldTickets]);
+    if (!isHeldLoadedRef.current || !currentTenant?.id) return;
+    localStorage.setItem(`Rendo_pos_held_tickets:${currentTenant.id}`, JSON.stringify(heldTickets));
+  }, [heldTickets, currentTenant?.id]);
 
   // Sincronizar cliente si viene por parámetro
   useEffect(() => {
@@ -977,8 +981,13 @@ function CajaPageContent() {
     setIsSaving(true);
     try {
       const customerId = (selectedCustomer === 'generic_counter_customer' || selectedCustomer === currentTenant.id) ? undefined : selectedCustomer;
+      if (!actor?.email && !session?.userEmail) {
+        toast({ variant: 'error', title: 'Sesión requerida', description: 'Inicia sesión nuevamente para facturar.' });
+        setIsSaving(false);
+        return;
+      }
       const effectiveActor = actor || {
-        email: session?.userEmail || 'admin@rendo.com',
+        email: session!.userEmail,
         role: session?.role || ('owner' as const),
         token: session?.token,
       };

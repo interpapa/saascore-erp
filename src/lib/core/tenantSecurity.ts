@@ -1,15 +1,15 @@
 /**
  * Rendo Strict Multi-Tenant Security Guard
- * 
- * Verifies on the server that an authenticated actor (email) belongs to the
+ *
+ * Verifies on the server that an authenticated actor belongs to the
  * requested tenant_id in PostgreSQL before any database mutation or read.
- * 
- * Guarantees immutability compliance with React 19 / Next.js 16 Server Actions (Object.freeze).
+ * Enforces Zero-Trust JWT/Cookie verification on all HTTP requests.
  */
 
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { UserRole } from '@/lib/rbac';
 import { writeAuditLog } from '@/lib/core/auditLogger';
+import { resolveAuthenticatedUser } from '@/lib/core/authResolver';
 
 export interface SecurityActor {
   email: string;
@@ -20,12 +20,14 @@ export interface SecurityActor {
 export { SUPERADMIN_EMAILS, isSuperAdminEmail } from './superadminWhitelist';
 import { isSuperAdminEmail } from './superadminWhitelist';
 
-export function isSuperAdminAuthUser(user?: { email?: string | null; app_metadata?: any; user_metadata?: any } | null): boolean {
+export function isSuperAdminAuthUser(
+  user?: { email?: string | null; app_metadata?: any; user_metadata?: any } | null
+): boolean {
   if (!user || !user.email) return false;
   if (isSuperAdminEmail(user.email)) return true;
 
-  // Acceso para staff técnico interno de la plataforma
-  const role = user.app_metadata?.role || user.user_metadata?.role;
+  // Solo app_metadata (firmado por servidor/admin); nunca confiar en user_metadata editable por cliente
+  const role = user.app_metadata?.role;
   const isSuper = role === 'superadmin' || user.app_metadata?.is_superadmin === true;
   if (isSuper) {
     const email = user.email.toLowerCase();
@@ -34,18 +36,6 @@ export function isSuperAdminAuthUser(user?: { email?: string | null; app_metadat
     }
   }
   return false;
-}
-
-/**
- * Validates whether a token string is a syntactically valid JWT.
- * Prevents Next.js serialization artifacts like "$undefined" from hitting Supabase Auth.
- */
-function isValidJwt(token?: string | null): boolean {
-  if (!token || typeof token !== 'string') return false;
-  const trimmed = token.trim();
-  if (trimmed === '' || trimmed === '$undefined' || trimmed === 'undefined' || trimmed === 'null') return false;
-  const parts = trimmed.split('.');
-  return parts.length === 3 && parts[0].length > 0 && parts[1].length > 0;
 }
 
 export async function validateUserTenantAccess(
@@ -59,56 +49,27 @@ export async function validateUserTenantAccess(
 
     const cleanEmail = actor.email.trim().toLowerCase();
     let effectiveRole: UserRole = actor.role || 'staff';
-    let user: any = null;
 
-    // 1. Intento de validación criptográfica con actor.token si es un JWT válido
-    if (isValidJwt(actor.token)) {
-      try {
-        const { data: authData, error: authError } = await supabaseAdmin.auth.getUser(actor.token);
-        if (!authError && authData?.user) {
-          user = authData.user;
-        }
-      } catch (tokenErr) {
-        console.warn('[validateUserTenantAccess] Advertencia al validar JWT de actor:', tokenErr);
-      }
+    // 1. Verificación criptográfica Zero-Trust (actor.token / Bearer / cookies SSR)
+    const { user, tokenVerified, inHttpContext } = await resolveAuthenticatedUser(actor.token);
+
+    if (inHttpContext && (!tokenVerified || !user)) {
+      return {
+        authorized: false,
+        error: 'Sesión no autenticada o expirada. Inicia sesión nuevamente.',
+      };
     }
 
-    // 2. Si no hay actor.token o expiró, intentar recuperar sesión desde cookies de Next.js
-    if (!user) {
-      try {
-        const { cookies } = await import('next/headers');
-        const cookieStore = await cookies();
-        const allCookies = cookieStore.getAll();
-        const authCookie = allCookies.find(c => c.name.includes('-auth-token'));
-        if (authCookie) {
-          let tokenStr = authCookie.value;
-          try {
-            const parsed = JSON.parse(decodeURIComponent(authCookie.value));
-            if (parsed?.access_token) tokenStr = parsed.access_token;
-            else if (Array.isArray(parsed) && parsed[0]) tokenStr = parsed[0];
-          } catch {}
-          
-          if (isValidJwt(tokenStr)) {
-            const { data: cookieAuthData, error: cookieAuthError } = await supabaseAdmin.auth.getUser(tokenStr);
-            if (!cookieAuthError && cookieAuthData?.user) {
-              user = cookieAuthData.user;
-            }
-          }
-        }
-      } catch {
-        // Fuera de contexto HTTP (CLI / testing runner)
-      }
-    }
-
-    // 3. Si se verificó un usuario por JWT/Cookie, validar contra spoofing
+    // 2. Si hay usuario verificado, bloquear spoofing de identidad y evaluar superadmin real
     if (user) {
       if (user.email && user.email.toLowerCase() !== cleanEmail) {
-        console.error(`[ALERTA CRÍTICA DE SPOOFING]: El usuario autenticado ${user.email} intentó operar como ${cleanEmail}`);
+        console.error(
+          `[ALERTA CRÍTICA DE SPOOFING]: El usuario autenticado ${user.email} intentó operar como ${cleanEmail}`
+        );
         return { authorized: false, error: 'Falsificación de identidad detectada (Spoofing).' };
       }
 
-      // Bypass legítimo: Superadmin verificado por claims o email
-      if (isSuperAdminAuthUser(user) || isSuperAdminEmail(cleanEmail)) {
+      if (isSuperAdminAuthUser(user)) {
         try {
           await writeAuditLog({
             tenant_id: tenantId,
@@ -118,24 +79,24 @@ export async function validateUserTenantAccess(
             target_type: 'tenant',
             target_id: tenantId,
             metadata: {
-              reason: 'Bypass legítimo para soporte técnico de Superadmin verificado por JWT',
+              reason: 'Soporte técnico de Superadmin verificado por JWT',
               impersonated_tenant_id: tenantId,
-              impersonated_at: new Date().toISOString()
-            }
+              impersonated_at: new Date().toISOString(),
+            },
           });
         } catch (auditErr) {
           console.warn('[validateUserTenantAccess] Advertencia al registrar auditoría de impersonación:', auditErr);
         }
         return { authorized: true, effectiveRole: 'owner' };
       }
+    } else if (!inHttpContext && !process.env.VERCEL) {
+      // Solo CLI/test runner local fuera de HTTP (ej. preflight_canary_audit)
+      if (isSuperAdminEmail(cleanEmail)) {
+        return { authorized: true, effectiveRole: 'owner' };
+      }
     }
 
-    // 4. Si el token expiró o estamos en CLI/tests, verificar whitelist de Superadmin
-    if (isSuperAdminEmail(cleanEmail)) {
-      return { authorized: true, effectiveRole: 'owner' };
-    }
-
-    // 5. Validación en base de datos: verificar si el usuario pertenece al Tenant solicitado
+    // 3. Validación estricta en base de datos: verificar pertenencia en user_tenants
     const { data: memberData, error: memberError } = await supabaseAdmin
       .from('user_tenants')
       .select('role')
@@ -144,11 +105,10 @@ export async function validateUserTenantAccess(
       .limit(1);
 
     if (!memberError && memberData && memberData.length > 0) {
-      effectiveRole = memberData[0].role as any;
+      effectiveRole = memberData[0].role as UserRole;
       return { authorized: true, effectiveRole };
     }
 
-    // Fallback por user_id si el correo no cruzó pero tenemos user.id
     if (user?.id) {
       const { data: utData, error: utError } = await supabaseAdmin
         .from('user_tenants')
@@ -158,12 +118,12 @@ export async function validateUserTenantAccess(
         .limit(1);
 
       if (!utError && utData && utData.length > 0) {
-        effectiveRole = utData[0].role as any;
+        effectiveRole = utData[0].role as UserRole;
         return { authorized: true, effectiveRole };
       }
     }
 
-    // Fallback adicional si el tenant registra al usuario como owner en metadata
+    // 4. Fallback si el tenant registra al usuario como owner en metadata
     const { data: tenantCheck } = await supabaseAdmin
       .from('tenants')
       .select('id, metadata')
@@ -172,7 +132,8 @@ export async function validateUserTenantAccess(
       .maybeSingle();
 
     if (tenantCheck) {
-      const ownerEmail = (tenantCheck.metadata as any)?.owner_email || (tenantCheck.metadata as any)?.email;
+      const ownerEmail =
+        (tenantCheck.metadata as any)?.owner_email || (tenantCheck.metadata as any)?.email;
       if (ownerEmail && ownerEmail.toLowerCase() === cleanEmail) {
         return { authorized: true, effectiveRole: 'owner' };
       }

@@ -286,27 +286,33 @@ export default function CalendarioPage() {
     }
   }, [currentTenant?.id]);
 
-  // Sincronización en Vivo Multicapa (WebSocket Realtime + Cross-Tab Broadcast + Visibility + Heartbeat 15m)
+  const fetchDataRef = useRef(fetchData);
+  useEffect(() => {
+    fetchDataRef.current = fetchData;
+  }, [fetchData]);
+
+  // Sincronización en Vivo Multicapa estable por tenant (WebSocket Realtime + Cross-Tab Broadcast + Visibility + Heartbeat 15m)
   useEffect(() => {
     if (!currentTenant?.id) return;
+    const tenantId = currentTenant.id;
 
     const silentRefresh = () => {
       const now = Date.now();
       if (now - lastSilentFetchRef.current < 2500) return;
       lastSilentFetchRef.current = now;
-      fetchData({ silent: true });
+      fetchDataRef.current({ silent: true });
     };
 
-    // 1. Canal WebSocket Supabase Realtime (Citas y Clientes/Deuda)
+    // 1. Canal WebSocket Supabase Realtime estable (Citas y Clientes/Deuda)
     const channel = supabase
-      .channel(`realtime-appointments-${currentTenant.id}`)
+      .channel(`realtime-appointments-${tenantId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'appointments',
-          filter: `tenant_id=eq.${currentTenant.id}`,
+          filter: `tenant_id=eq.${tenantId}`,
         },
         () => {
           silentRefresh();
@@ -318,13 +324,17 @@ export default function CalendarioPage() {
           event: '*',
           schema: 'public',
           table: 'entities',
-          filter: `tenant_id=eq.${currentTenant.id}`,
+          filter: `tenant_id=eq.${tenantId}`,
         },
         () => {
           silentRefresh();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('[Calendario Realtime] Reconectando canal tras estado:', status);
+        }
+      });
 
     // 2. BroadcastChannel para sincronización instantánea (<1ms) entre pestañas del mismo navegador
     let bc: BroadcastChannel | null = null;
@@ -332,13 +342,13 @@ export default function CalendarioPage() {
     try {
       bc = new BroadcastChannel('rendo_appointments_sync');
       bc.onmessage = (event) => {
-        if (event.data?.tenantId === currentTenant.id) {
+        if (event.data?.tenantId === tenantId) {
           silentRefresh();
         }
       };
       bcEntities = new BroadcastChannel('rendo_entities_sync');
       bcEntities.onmessage = (event) => {
-        if (event.data?.tenantId === currentTenant.id) {
+        if (event.data?.tenantId === tenantId) {
           silentRefresh();
         }
       };
@@ -355,7 +365,7 @@ export default function CalendarioPage() {
     // 4. Latido periódico silencioso cada 15 minutos si la pestaña está activa
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        fetchData({ silent: true });
+        fetchDataRef.current({ silent: true });
       }
     }, 15 * 60 * 1000);
 
@@ -366,7 +376,7 @@ export default function CalendarioPage() {
       window.removeEventListener('visibilitychange', handleVisibilityChange);
       clearInterval(heartbeatInterval);
     };
-  }, [currentTenant?.id, fetchData]);
+  }, [currentTenant?.id]);
 
   // Handler for Create Appointment with Optimistic UI Update
   

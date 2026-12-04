@@ -10,12 +10,15 @@ import {
   AlertTriangle, CheckCircle2, Smartphone, UserPlus, Shield,
   Sparkles, Landmark, Trash2, Plus, Phone, MapPin, Printer, Receipt, CreditCard, X, Scale, Lock, ShieldCheck
 } from 'lucide-react';
-import { 
-  getBankAccountsAction, 
-  createBankAccountAction, 
-  deleteBankAccountAction, 
-  BankAccount 
+import {
+  getBankAccountsAction,
+  createBankAccountAction,
+  deleteBankAccountAction,
+  BankAccount
 } from '@/app/actions/bankAccounts';
+import { saveTenantAccountingSettingsAction } from '@/app/actions/accounting';
+import { DEFAULT_TENANT_ACCOUNTING_SETTINGS, ACCOUNTING_PROFILE_LABELS } from '@/lib/core/accounting/chartOfAccounts';
+import { TenantAccountingSettings, AccountingBusinessProfile } from '@/types/accounting';
 import Link from 'next/link';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -229,7 +232,7 @@ export default function ConfiguracionPage() {
         metadata: updatedMetadata
       });
       if (typeof window !== 'undefined') {
-        localStorage.setItem('rendo_mobile_dock', JSON.stringify(cleanDockModules));
+        localStorage.setItem(`rendo_mobile_dock:${currentTenant.id}`, JSON.stringify(cleanDockModules));
       }
       setDockSaveFeedback('¡Accesos rápidos guardados con éxito!');
       setTimeout(() => setDockSaveFeedback(null), 3500);
@@ -757,6 +760,96 @@ export default function ConfiguracionPage() {
           </Button>
         </div>
       </form>
+
+      {/* SECCIÓN: BALANCES Y CONTABILIDAD ADAPTABLE DE LA EMPRESA */}
+      {isOwnerOrAdmin && currentTenant && (
+        <div className="bg-card border border-border rounded-3xl p-6 md:p-8 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                  <Scale size={16} />
+                </div>
+                Control de Balances y Contabilidad NIIF
+              </h2>
+              <p className="text-xs text-muted-foreground mt-1">
+                Activa o quita los balances financieros que aplican a {currentTenant.name} y adapta el catálogo contable a tu giro.
+              </p>
+            </div>
+            <select
+              value={((currentTenant.metadata as any)?.accounting_settings?.business_profile || DEFAULT_TENANT_ACCOUNTING_SETTINGS.business_profile)}
+              onChange={async (e) => {
+                if (!actor) return;
+                const res = await saveTenantAccountingSettingsAction(
+                  currentTenant.id,
+                  { business_profile: e.target.value as AccountingBusinessProfile },
+                  actor
+                );
+                if (res.success && res.settings) {
+                  setCurrentTenant({
+                    ...currentTenant,
+                    metadata: { ...(currentTenant.metadata || {}), accounting_settings: res.settings },
+                  });
+                }
+              }}
+              className="bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-foreground"
+            >
+              {(Object.keys(ACCOUNTING_PROFILE_LABELS) as AccountingBusinessProfile[]).map((k) => (
+                <option key={k} value={k}>
+                  {ACCOUNTING_PROFILE_LABELS[k].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {(
+              [
+                ['balances_visible', 'Mostrar Saldos / Balances'],
+                ['enable_trial_balance', 'Balance de Comprobación'],
+                ['enable_balance_sheet', 'Balance General (Situación)'],
+                ['enable_income_statement', 'Estado de Resultados'],
+                ['enable_bank_feed', 'Tarjetas Bancarias en Móvil'],
+                ['hide_zero_accounts', 'Ocultar Cuentas en $0.00'],
+              ] as Array<[keyof TenantAccountingSettings, string]>
+            ).map(([field, label]) => {
+              const curSettings: TenantAccountingSettings = {
+                ...DEFAULT_TENANT_ACCOUNTING_SETTINGS,
+                ...((currentTenant.metadata as any)?.accounting_settings || {}),
+              };
+              const isOn = Boolean(curSettings[field]);
+              return (
+                <button
+                  key={field}
+                  type="button"
+                  onClick={async () => {
+                    if (!actor) return;
+                    const res = await saveTenantAccountingSettingsAction(
+                      currentTenant.id,
+                      { [field]: !isOn },
+                      actor
+                    );
+                    if (res.success && res.settings) {
+                      setCurrentTenant({
+                        ...currentTenant,
+                        metadata: { ...(currentTenant.metadata || {}), accounting_settings: res.settings },
+                      });
+                    }
+                  }}
+                  className={`p-3.5 rounded-2xl border text-left text-xs font-bold flex items-center justify-between transition-all btn-haptic ${
+                    isOn
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-muted/40 border-border text-muted-foreground'
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span className="font-mono text-[11px]">{isOn ? 'ACTIVO' : 'OCULTO'}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* SECCIÓN: CREAR Y GESTIONAR CUENTAS DE USUARIOS (SOLO ADMINISTRADORES) */}
       {isOwnerOrAdmin && (

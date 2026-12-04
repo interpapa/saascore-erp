@@ -92,8 +92,14 @@ export default function OnboardingPage() {
 
       let result: any = null;
 
+      if (!activeEmail) {
+        setError('No se pudo validar tu correo de sesión. Inicia sesión nuevamente.');
+        setIsLoading(false);
+        return;
+      }
+
       try {
-        result = await createTenant(activeUserId, activeEmail || 'admin@Rendo.com', businessName);
+        result = await createTenant(activeUserId, activeEmail, businessName);
       } catch (actionErr) {
         console.warn('[Onboarding] createTenant Server Action falló, ejecutando fallback API REST:', actionErr);
       }

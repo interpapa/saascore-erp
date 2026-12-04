@@ -132,8 +132,8 @@ export default function SuscripcionesPage() {
 
   // Cargar datos
   const loadData = useCallback(async () => {
-    if (!currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
     setLoading(true);
 
     try {
@@ -212,8 +212,11 @@ export default function SuscripcionesPage() {
 
   // Confirmar cobro y renovación
   const handleConfirmPayment = async () => {
-    if (!selectedSubForPayment || !currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!selectedSubForPayment || !currentTenant?.id || !actor) {
+      if (!actor) showToast('Sesión aún cargando, intenta nuevamente', 'warning');
+      return;
+    }
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {
@@ -244,8 +247,8 @@ export default function SuscripcionesPage() {
 
   // Manejar cambio de estado (Pausar / Activar / Cancelar)
   const handleChangeStatus = async (sub: Subscription, newStatus: SubscriptionStatus) => {
-    if (!currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {
@@ -272,8 +275,8 @@ export default function SuscripcionesPage() {
 
   // Confirmar cambio de plan
   const handleConfirmChangePlan = async () => {
-    if (!selectedSubForChangePlan || !targetPlanId || !currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!selectedSubForChangePlan || !targetPlanId || !currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {
@@ -300,8 +303,8 @@ export default function SuscripcionesPage() {
 
   // Check-in rápido de sesión en 1 toque
   const handleSessionCheckIn = async (sub: Subscription) => {
-    if (!currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
     setProcessing(true);
     try {
       const res = await recordSessionCheckInAction(sub.id, currentTenant.id, safeActor);
@@ -329,8 +332,8 @@ export default function SuscripcionesPage() {
   // Confirmar congelamiento de membresía
   const handleConfirmFreeze = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedSubForFreeze || !currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!selectedSubForFreeze || !currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
     setProcessing(true);
     try {
       const res = await freezeSubscriptionAction(
@@ -366,9 +369,12 @@ export default function SuscripcionesPage() {
       showToast('Debes seleccionar un plan de membresía', 'warning');
       return;
     }
-    if (!currentTenant?.id) return;
+    if (!currentTenant?.id || !actor) {
+      if (!actor) showToast('Sesión aún cargando, intenta nuevamente', 'warning');
+      return;
+    }
 
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {
@@ -405,8 +411,12 @@ export default function SuscripcionesPage() {
       showToast('Ingresa el nombre del cliente o alumno', 'warning');
       return;
     }
+    if (!actor) {
+      showToast('Sesión aún cargando, intenta nuevamente', 'warning');
+      return;
+    }
     setCreatingClient(true);
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    const safeActor: ActionActor = actor;
     try {
       const res = await createEntityAction(
         {
@@ -438,12 +448,12 @@ export default function SuscripcionesPage() {
   // Guardar Plan
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPlan.name || !editingPlan.price_usd || !currentTenant?.id) {
-      showToast('Completa el nombre y precio del plan', 'warning');
+    if (!editingPlan.name || !editingPlan.price_usd || !currentTenant?.id || !actor) {
+      showToast(!actor ? 'Sesión aún cargando, intenta nuevamente' : 'Completa el nombre y precio del plan', 'warning');
       return;
     }
 
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {

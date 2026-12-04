@@ -7,16 +7,23 @@ import { FileText, TrendingUp, TrendingDown, PieChart } from 'lucide-react';
 
 interface IncomeStatementCardProps {
   report?: IncomeStatementReport;
+  balancesVisible?: boolean;
   isLoading?: boolean;
 }
 
-export function IncomeStatementCard({ report, isLoading = false }: IncomeStatementCardProps) {
-  const formatCurrency = (val: number) =>
-    new Intl.NumberFormat('es-ES', {
+export function IncomeStatementCard({
+  report,
+  balancesVisible = true,
+  isLoading = false,
+}: IncomeStatementCardProps) {
+  const formatCurrency = (val: number) => {
+    if (!balancesVisible) return '$ ••••••';
+    return new Intl.NumberFormat('es-ES', {
       style: 'currency',
       currency: 'USD',
       minimumFractionDigits: 2,
     }).format(val);
+  };
 
   if (isLoading) {
     return (

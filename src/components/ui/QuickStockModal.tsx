@@ -95,11 +95,13 @@ export function QuickStockModal({
 
   if (!isOpen) return null;
 
-  const actor = {
-    email: session?.userEmail || 'admin@Rendo.com',
-    role: session?.role || ('owner' as const),
-    token: session?.token,
-  };
+  const actor = session?.userEmail
+    ? {
+        email: session.userEmail,
+        role: session.role || ('owner' as const),
+        token: session?.token,
+      }
+    : null;
 
   const currentStock = selectedItem ? Number(selectedItem.stock ?? selectedItem.stock_quantity ?? 0) : 0;
   const quantityDelta = operationType === 'add' ? quantity : -quantity;
@@ -114,8 +116,8 @@ export function QuickStockModal({
       return;
     }
 
-    if (!effectiveTenantId) {
-      toast({ variant: 'warning', title: 'Empresa requerida', description: 'No se detectó la empresa activa para realizar el ajuste.' });
+    if (!effectiveTenantId || !actor) {
+      toast({ variant: 'warning', title: 'Sesión y empresa requeridas', description: 'Inicia sesión con una empresa activa para realizar el ajuste.' });
       return;
     }
 

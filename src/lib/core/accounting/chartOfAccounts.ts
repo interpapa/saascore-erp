@@ -1,14 +1,16 @@
 /**
  * Rendo - Plan Contable Jerárquico NIIF / IFRS (Localización Venezuela / LATAM)
  *
- * Estructura estándar de cuentas contables organizada por niveles jerárquicos:
- * 1. Activo (1.1 Corriente: Caja/Bancos/Divisas/Cripto, CxC, Inventarios, Créditos Fiscales; 1.2 No Corriente: PPE, Depreciación, Intangibles)
+ * Estructura estándar adaptable por tipo de empresa:
+ * 1. Activo (1.1 Corriente: Caja/Bancos/Divisas/Cripto, CxC, Inventarios NIC 2, Créditos Fiscales; 1.2 No Corriente: PPE, Intangibles)
  * 2. Pasivo (2.1 Corriente: Proveedores, Honorarios, Tributos/IVA/IGTF/Retenciones, Laboral LOTTT; 2.2 No Corriente)
- * 3. Patrimonio (3.1 Capital, 3.2 Reservas y Resultados)
- * 4. Ingresos (4.1 Operacionales + Contracuentas Devoluciones; 4.2 Otros Ingresos y Diferencial Cambiario)
+ * 3. Patrimonio (3.1 Capital y Aportes, 3.2 Reservas y Resultados)
+ * 4. Ingresos (4.1 Operacionales + Contracuentas; 4.2 Otros Ingresos y Diferencial Cambiario)
  * 5. Costos y Gastos (5.1 Costos Directos; 5.2 Gastos Operativos y Administrativos; 5.3 Gastos Financieros / Comisiones / IGTF Asumido)
- * 6. Cuentas de Cierre y Apertura (6.1 Pérdidas y Ganancias / Saldos Iniciales)
+ * 6. Cuentas de Cierre y Apertura (6.1 Pérdidas y Ganancias; 6.2 Puente de Apertura)
  */
+
+import { AccountingBusinessProfile, TenantAccountingSettings } from '@/types/accounting';
 
 export interface AccountNode {
   code: string;
@@ -16,10 +18,33 @@ export interface AccountNode {
   type: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
   level: number;
   parentCode?: string;
-  isHeader?: boolean; // true: rubro agrupador no imputable, false: cuenta auxiliar imputable
+  isHeader?: boolean; // true: rubro agrupador consolidado, false: cuenta auxiliar imputable
   nature?: 'debit' | 'credit';
   description?: string;
+  profiles?: AccountingBusinessProfile[]; // Omitir o ['general'] = común a todos los giros
 }
+
+export const DEFAULT_TENANT_ACCOUNTING_SETTINGS: TenantAccountingSettings = {
+  business_profile: 'general',
+  balances_visible: true,
+  enable_trial_balance: true,
+  enable_balance_sheet: true,
+  enable_income_statement: true,
+  enable_bank_feed: true,
+  enable_bimoneda_bs: true,
+  hide_zero_accounts: false,
+  trial_balance_columns: '6_niif',
+  disabled_account_codes: [],
+};
+
+export const ACCOUNTING_PROFILE_LABELS: Record<AccountingBusinessProfile, { label: string; description: string }> = {
+  general: { label: 'NIIF Completo (General)', description: 'Plan único completo con las 6 clases contables para cualquier negocio.' },
+  clinica_salud: { label: 'Clínica / Consultorio Médico & Dental', description: 'Enfocado en servicios médicos, honorarios profesionales, insumos clínicos e historial de pacientes.' },
+  estetica_belleza: { label: 'Estética, Uñas, Spa & Barbería', description: 'Simplificado para citas, servicios personales, comisiones de especialistas e insumos de cabina.' },
+  comercio_retail: { label: 'Comercio, Tienda & Retail', description: 'Optimizado para inventarios NIC 2, compras, margen bruto AVCO, POS multicanal e IVA/IGTF.' },
+  servicios_profesionales: { label: 'Servicios & Suscripciones SaaS', description: 'Orientado a prestación de servicios, membresías recurrentes, retenciones e ingresos diferidos.' },
+  manufactura_industrial: { label: 'Manufactura, Producción & Taller (MRP)', description: 'Incluye materias primas, productos en proceso, productos terminados y mermas.' },
+};
 
 export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   // =========================================================================
@@ -41,20 +66,20 @@ export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   // 1.1.02 Cuentas y Documentos por Cobrar
   { code: '1.1.02', name: 'Cuentas y Documentos por Cobrar', type: 'asset', level: 3, parentCode: '1.1', isHeader: true, nature: 'debit' },
   { code: '1.1.02.01', name: 'Clientes Nacionales / Comerciales por Cobrar (AR)', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'debit', description: 'Facturas y ventas a crédito pendientes de cobro.' },
-  { code: '1.1.02.02', name: 'Pacientes, Seguros y Convenios Médicos por Cobrar', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'debit', description: 'Cuentas por cobrar a aseguradoras o planes clínicos.' },
+  { code: '1.1.02.02', name: 'Pacientes, Seguros y Convenios Médicos por Cobrar', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'debit', profiles: ['general', 'clinica_salud'], description: 'Cuentas por cobrar a aseguradoras o planes clínicos.' },
   { code: '1.1.02.03', name: 'Anticipos y Préstamos por Cobrar a Empleados', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'debit', description: 'Adelantos de sueldo y préstamos al personal.' },
-  { code: '1.1.02.04', name: 'Cuentas por Cobrar Accionistas y Partes Relacionadas', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'debit' },
+  { code: '1.1.02.04', name: 'Cuentas por Cobrar Accionistas y Partes Relacionadas', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'debit', profiles: ['general', 'comercio_retail', 'servicios_profesionales', 'manufactura_industrial'] },
   { code: '1.1.02.09', name: '(-) Deterioro / Provisión Cuentas Incobrables (NIIF 9)', type: 'asset', level: 4, parentCode: '1.1.02', isHeader: false, nature: 'credit', description: 'Cuenta valuadora acreedora de pérdida crediticia esperada.' },
 
   // 1.1.03 Inventarios (NIC 2)
   { code: '1.1.03', name: 'Inventarios (NIC 2)', type: 'asset', level: 3, parentCode: '1.1', isHeader: true, nature: 'debit' },
-  { code: '1.1.03.01', name: 'Inventario de Mercancías para la Venta', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', description: 'Existencias comerciales listas para venta en POS o despacho.' },
-  { code: '1.1.03.02', name: 'Inventario de Materias Primas e Insumos', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', description: 'Materia prima e insumos para manufactura/recetas MRP.' },
-  { code: '1.1.03.03', name: 'Inventario de Insumos Médicos y Materiales Clínicos', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', description: 'Descartables, resinas, anestesia e insumos de consultorio.' },
-  { code: '1.1.03.04', name: 'Productos en Proceso (MRP)', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit' },
-  { code: '1.1.03.05', name: 'Productos Terminados (MRP)', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit' },
-  { code: '1.1.03.06', name: 'Mercancía en Tránsito / Importaciones', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit' },
-  { code: '1.1.03.09', name: '(-) Provisión por Obsolescencia o Deterioro de Inventario', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'credit' },
+  { code: '1.1.03.01', name: 'Inventario de Mercancías para la Venta', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', profiles: ['general', 'comercio_retail', 'estetica_belleza', 'clinica_salud', 'manufactura_industrial'], description: 'Existencias comerciales listas para venta en POS o despacho.' },
+  { code: '1.1.03.02', name: 'Inventario de Materias Primas e Insumos', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', profiles: ['general', 'manufactura_industrial', 'estetica_belleza'], description: 'Materia prima e insumos para manufactura/recetas MRP.' },
+  { code: '1.1.03.03', name: 'Inventario de Insumos Médicos y Materiales Clínicos', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', profiles: ['general', 'clinica_salud'], description: 'Descartables, resinas, anestesia e insumos de consultorio.' },
+  { code: '1.1.03.04', name: 'Productos en Proceso (MRP)', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', profiles: ['general', 'manufactura_industrial'] },
+  { code: '1.1.03.05', name: 'Productos Terminados (MRP)', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', profiles: ['general', 'manufactura_industrial'] },
+  { code: '1.1.03.06', name: 'Mercancía en Tránsito / Importaciones', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'debit', profiles: ['general', 'comercio_retail', 'manufactura_industrial'] },
+  { code: '1.1.03.09', name: '(-) Provisión por Obsolescencia o Deterioro de Inventario', type: 'asset', level: 4, parentCode: '1.1.03', isHeader: false, nature: 'credit', profiles: ['general', 'comercio_retail', 'manufactura_industrial'] },
 
   // 1.1.04 Créditos Fiscales, Retenciones y Anticipos
   { code: '1.1.04', name: 'Créditos Fiscales, Retenciones y Pagos Anticipados', type: 'asset', level: 3, parentCode: '1.1', isHeader: true, nature: 'debit' },
@@ -68,11 +93,11 @@ export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   // 1.2 Activo No Corriente (NIC 16 / NIC 38)
   { code: '1.2', name: 'Activo No Corriente', type: 'asset', level: 2, parentCode: '1', isHeader: true, nature: 'debit' },
   { code: '1.2.01', name: 'Propiedad, Planta y Equipo (NIC 16)', type: 'asset', level: 3, parentCode: '1.2', isHeader: true, nature: 'debit' },
-  { code: '1.2.01.01', name: 'Equipos Médicos, Odontológicos y Clínicos', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit' },
+  { code: '1.2.01.01', name: 'Equipos Médicos, Odontológicos y Clínicos', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit', profiles: ['general', 'clinica_salud', 'estetica_belleza'] },
   { code: '1.2.01.02', name: 'Mobiliario, Enseres y Acondicionamiento', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit' },
   { code: '1.2.01.03', name: 'Equipos de Computación, Servidores y Puntos POS', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit' },
-  { code: '1.2.01.04', name: 'Maquinaria, Herramientas e Instalaciones', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit' },
-  { code: '1.2.01.05', name: 'Vehículos y Equipo de Transporte', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit' },
+  { code: '1.2.01.04', name: 'Maquinaria, Herramientas e Instalaciones', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit', profiles: ['general', 'manufactura_industrial', 'comercio_retail'] },
+  { code: '1.2.01.05', name: 'Vehículos y Equipo de Transporte', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit', profiles: ['general', 'comercio_retail', 'manufactura_industrial'] },
   { code: '1.2.01.06', name: 'Mejoras a Propiedades Arrendadas', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'debit' },
   { code: '1.2.01.09', name: '(-) Depreciación Acumulada Propiedad, Planta y Equipo', type: 'asset', level: 4, parentCode: '1.2.01', isHeader: false, nature: 'credit' },
 
@@ -90,8 +115,8 @@ export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   // 2.1.01 Cuentas por Pagar Comerciales
   { code: '2.1.01', name: 'Cuentas por Pagar Comerciales y Operativas', type: 'liability', level: 3, parentCode: '2.1', isHeader: true, nature: 'credit' },
   { code: '2.1.01.01', name: 'Proveedores Nacionales por Pagar (AP)', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit' },
-  { code: '2.1.01.02', name: 'Honorarios Médicos, Odontológicos y Profesionales por Pagar', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit' },
-  { code: '2.1.01.03', name: 'Proveedores del Exterior por Pagar (USD)', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit' },
+  { code: '2.1.01.02', name: 'Honorarios Médicos, Odontológicos y Profesionales por Pagar', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit', profiles: ['general', 'clinica_salud', 'estetica_belleza', 'servicios_profesionales'] },
+  { code: '2.1.01.03', name: 'Proveedores del Exterior por Pagar (USD)', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit', profiles: ['general', 'comercio_retail', 'manufactura_industrial'] },
   { code: '2.1.01.04', name: 'Acreedores Varios y Servicios Públicos por Pagar', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit' },
   { code: '2.1.01.05', name: 'Anticipos Recibidos de Clientes (Ingresos Diferidos NIIF 15)', type: 'liability', level: 4, parentCode: '2.1.01', isHeader: false, nature: 'credit' },
 
@@ -123,15 +148,17 @@ export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   { code: '2.2.02', name: 'Cuentas por Pagar a Accionistas y Directores LP', type: 'liability', level: 3, parentCode: '2.2', isHeader: false, nature: 'credit' },
 
   // =========================================================================
-  // 3. PATRIMONIO
+  // 3. PATRIMONIO (3.1 y 3.2 ahora son rubros padre consolidados)
   // =========================================================================
   { code: '3', name: 'PATRIMONIO', type: 'equity', level: 1, isHeader: true, nature: 'credit' },
-  { code: '3.1', name: 'Capital Social Suscrito y Pagado', type: 'equity', level: 2, parentCode: '3', isHeader: false, nature: 'credit' },
-  { code: '3.1.01', name: 'Aportes de Socios por Capitalizar', type: 'equity', level: 3, parentCode: '3.1', isHeader: false, nature: 'credit' },
-  { code: '3.2', name: 'Resultados Acumulados de Ejercicios Anteriores', type: 'equity', level: 2, parentCode: '3', isHeader: false, nature: 'credit' },
+  { code: '3.1', name: 'Capital Social y Aportes', type: 'equity', level: 2, parentCode: '3', isHeader: true, nature: 'credit' },
+  { code: '3.1.01', name: 'Capital Social Suscrito y Pagado', type: 'equity', level: 3, parentCode: '3.1', isHeader: false, nature: 'credit' },
+  { code: '3.1.02', name: 'Aportes de Socios por Capitalizar', type: 'equity', level: 3, parentCode: '3.1', isHeader: false, nature: 'credit' },
+  { code: '3.2', name: 'Reservas y Resultados', type: 'equity', level: 2, parentCode: '3', isHeader: true, nature: 'credit' },
   { code: '3.2.01', name: 'Reserva Legal (Art. 262 Código de Comercio)', type: 'equity', level: 3, parentCode: '3.2', isHeader: false, nature: 'credit' },
   { code: '3.2.02', name: 'Resultado del Ejercicio Actual (Utilidad o Pérdida)', type: 'equity', level: 3, parentCode: '3.2', isHeader: false, nature: 'credit' },
-  { code: '3.2.03', name: 'Dividendos Decretados por Distribuir', type: 'equity', level: 3, parentCode: '3.2', isHeader: false, nature: 'debit' },
+  { code: '3.2.03', name: '(-) Dividendos Decretados por Distribuir', type: 'equity', level: 3, parentCode: '3.2', isHeader: false, nature: 'debit' },
+  { code: '3.2.04', name: 'Resultados Acumulados de Ejercicios Anteriores', type: 'equity', level: 3, parentCode: '3.2', isHeader: false, nature: 'credit' },
 
   // =========================================================================
   // 4. INGRESOS
@@ -150,15 +177,15 @@ export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   { code: '4.2.03', name: 'Intereses e Ingresos Financieros Ganados', type: 'revenue', level: 3, parentCode: '4.2', isHeader: false, nature: 'credit' },
 
   // =========================================================================
-  // 5. COSTOS Y GASTOS
+  // 5. COSTOS Y GASTOS (5.1 consolidado como header)
   // =========================================================================
   { code: '5', name: 'COSTOS Y GASTOS', type: 'expense', level: 1, isHeader: true, nature: 'debit' },
 
   // 5.1 Costos Directos de Ventas y Servicios
-  { code: '5.1', name: 'Costo de Ventas y Servicios', type: 'expense', level: 2, parentCode: '5', isHeader: false, nature: 'debit', description: 'Cuenta principal de costo de mercancías vendidas (compatible con registros históricos 5.1).' },
+  { code: '5.1', name: 'Costo de Ventas y Servicios', type: 'expense', level: 2, parentCode: '5', isHeader: true, nature: 'debit' },
   { code: '5.1.01', name: 'Costo de Ventas de Mercancías (Kardex AVCO)', type: 'expense', level: 3, parentCode: '5.1', isHeader: false, nature: 'debit' },
-  { code: '5.1.02', name: 'Costo de Insumos Clínicos y Servicios Prestados', type: 'expense', level: 3, parentCode: '5.1', isHeader: false, nature: 'debit' },
-  { code: '5.1.03', name: 'Fletes, Aduanas y Costos Directos de Compra', type: 'expense', level: 3, parentCode: '5.1', isHeader: false, nature: 'debit' },
+  { code: '5.1.02', name: 'Costo de Insumos Clínicos y Servicios Prestados', type: 'expense', level: 3, parentCode: '5.1', isHeader: false, nature: 'debit', profiles: ['general', 'clinica_salud', 'estetica_belleza'] },
+  { code: '5.1.03', name: 'Fletes, Aduanas y Costos Directos de Compra', type: 'expense', level: 3, parentCode: '5.1', isHeader: false, nature: 'debit', profiles: ['general', 'comercio_retail', 'manufactura_industrial'] },
   { code: '5.1.04', name: 'Mermas, Pérdidas y Ajustes de Inventario', type: 'expense', level: 3, parentCode: '5.1', isHeader: false, nature: 'debit' },
 
   // 5.2 Gastos Operativos y Administrativos
@@ -188,10 +215,33 @@ export const DEFAULT_CHART_OF_ACCOUNTS: AccountNode[] = [
   // 6. CUENTAS DE CIERRE Y APERTURA
   // =========================================================================
   { code: '6', name: 'CUENTAS DE CIERRE Y ORDEN', type: 'equity', level: 1, isHeader: true, nature: 'credit' },
-  { code: '6.1', name: 'Pérdidas y Ganancias (Resumen Cierre Fiscal)', type: 'equity', level: 2, parentCode: '6', isHeader: false, nature: 'credit' },
-  { code: '6.2', name: 'Cuenta Puente de Saldos Iniciales / Migración', type: 'equity', level: 2, parentCode: '6', isHeader: false, nature: 'credit' },
+  { code: '6.1', name: 'Pérdidas y Ganancias (Resumen del Ejercicio)', type: 'equity', level: 2, parentCode: '6', isHeader: false, nature: 'credit', description: 'Cuenta transitoria de cierre anual que consolida clases 4 y 5 hacia 3.2.02.' },
+  { code: '6.2', name: 'Saldos Iniciales y Migración de Apertura', type: 'equity', level: 2, parentCode: '6', isHeader: false, nature: 'credit', description: 'Contrapartida puente para carga de inventario y saldos iniciales.' },
 ];
 
 export function findAccountNode(code: string): AccountNode | undefined {
   return DEFAULT_CHART_OF_ACCOUNTS.find((a) => a.code === code);
+}
+
+/**
+ * Traduce códigos históricos de rubros que ahora son headers consolidados a sus auxiliares vigentes.
+ */
+export function normalizeLegacyAccountCode(code: string): string {
+  if (code === '5.1') return '5.1.01';
+  if (code === '3.1') return '3.1.01';
+  if (code === '3.2') return '3.2.04';
+  return code;
+}
+
+/**
+ * Indica si un nodo contable aplica al perfil operativo configurado de la empresa.
+ */
+export function isAccountApplicableForProfile(
+  node: AccountNode,
+  profile: AccountingBusinessProfile = 'general',
+  disabledCodes: string[] = []
+): boolean {
+  if (disabledCodes.includes(node.code)) return false;
+  if (profile === 'general' || !node.profiles || node.profiles.length === 0) return true;
+  return node.profiles.includes(profile);
 }

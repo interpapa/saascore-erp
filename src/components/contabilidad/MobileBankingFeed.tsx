@@ -26,7 +26,9 @@ import {
   AlertCircle,
   Ban
 } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { voidSaleAction } from '@/app/actions/cashRegister';
+import { reverseManualJournalEntryAction } from '@/app/actions/accounting';
 import { useToast } from '@/components/core/ToastProvider';
 
 interface MobileBankingFeedProps {
@@ -37,6 +39,9 @@ interface MobileBankingFeedProps {
   onRefresh: () => void;
   tenantId?: string;
   actor?: any;
+  balancesVisible?: boolean;
+  enableBankFeed?: boolean;
+  onToggleBalancesVisible?: () => void;
 }
 
 function getEntryConcept(e: any): string {
@@ -59,6 +64,9 @@ export function MobileBankingFeed({
   onRefresh,
   tenantId,
   actor,
+  balancesVisible = true,
+  enableBankFeed = true,
+  onToggleBalancesVisible,
 }: MobileBankingFeedProps) {
   const { toast } = useToast();
   const [selectedEntry, setSelectedEntry] = useState<JournalEntry | null>(null);
@@ -73,16 +81,23 @@ export function MobileBankingFeed({
       return;
     }
 
-    const docId = selectedEntry.document_id || (selectedEntry.id.startsWith('JE-DOC-') ? selectedEntry.id.replace('JE-DOC-', '') : selectedEntry.id);
+    const refStr = String(selectedEntry.source_document_ref || selectedEntry.entry_number || '');
+    const isManualOrNonSale =
+      !selectedEntry.document_id ||
+      refStr.startsWith('JE-MAN') ||
+      refStr.startsWith('JE-ARQ') ||
+      refStr.startsWith('JE-EXT');
 
     try {
       setIsVoiding(true);
-      const res = await voidSaleAction(docId, voidReason.trim() || 'Anulación desde móvil', tenantId, actor);
+      const res = isManualOrNonSale
+        ? await reverseManualJournalEntryAction(selectedEntry.id, voidReason.trim() || 'Extorno móvil', tenantId, actor)
+        : await voidSaleAction(selectedEntry.document_id || selectedEntry.id, voidReason.trim() || 'Anulación desde móvil', tenantId, actor);
       if (res.success) {
         toast({
           variant: 'success',
-          title: 'Movimiento Anulado',
-          description: 'Se generó la contrapartida contable y se restauró el stock en inventario.',
+          title: isManualOrNonSale ? 'Extorno Registrado' : 'Movimiento Anulado',
+          description: 'Se generó la contrapartida contable NIIF.',
         });
         setSelectedEntry(null);
         setIsConfirmingVoid(false);
@@ -121,7 +136,7 @@ export function MobileBankingFeed({
       ];
     }
 
-    return cashAndBankRows.slice(0, 5).map((r) => {
+    return cashAndBankRows.map((r) => {
       const net = (r.final_debit || 0) - (r.final_credit || 0);
       const isBank = r.account_name.toLowerCase().includes('banco') || r.account_name.toLowerCase().includes('transfer');
       return {
@@ -138,21 +153,20 @@ export function MobileBankingFeed({
     return bankAccounts.reduce((sum, a) => sum + a.balance, 0);
   }, [bankAccounts]);
 
-  // Analizar y mapear movimientos de transacciones
+  // Analizar y mapear movimientos reales de caja/banco (solo 1.1.01.*, sin confundir CxC 1.1.02 ni IVA 1.1.04)
   const transactions = useMemo(() => {
     return journalEntries.map((entry) => {
       const lines = entry.lines || [];
       
-      // Determinar si hay flujo de caja/banco
       let cashDebit = 0;
       let cashCredit = 0;
       let otherTotal = 0;
 
       lines.forEach((l) => {
-        const isCashOrBank = l.account_code.startsWith('11') || 
-                             l.account_code.startsWith('1.1') ||
-                             l.account_name?.toLowerCase().includes('caja') ||
-                             l.account_name?.toLowerCase().includes('banco');
+        const isCashOrBank =
+          l.account_code === '1.1.01' ||
+          l.account_code.startsWith('1.1.01.') ||
+          l.account_code.startsWith('1101');
         if (isCashOrBank) {
           cashDebit += Number(l.debit || 0);
           cashCredit += Number(l.credit || 0);
@@ -271,18 +285,31 @@ export function MobileBankingFeed({
           <p className="text-xs text-slate-500 font-medium">Feed bancario de cobros, pagos y saldos</p>
         </div>
 
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={isLoading}
-          className="p-2.5 rounded-2xl bg-card border border-border text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-all btn-haptic disabled:opacity-50"
-          title="Actualizar movimientos"
-        >
-          <RefreshCw size={16} className={isLoading ? 'animate-spin text-primary' : ''} />
-        </button>
+        <div className="flex items-center gap-2">
+          {onToggleBalancesVisible && (
+            <button
+              type="button"
+              onClick={onToggleBalancesVisible}
+              className="p-2.5 rounded-2xl bg-card border border-border text-foreground hover:bg-muted transition-all btn-haptic"
+              title={balancesVisible ? 'Ocultar balances' : 'Mostrar balances'}
+            >
+              {balancesVisible ? <Eye size={16} className="text-emerald-500" /> : <EyeOff size={16} />}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isLoading}
+            className="p-2.5 rounded-2xl bg-card border border-border text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-all btn-haptic disabled:opacity-50"
+            title="Actualizar movimientos"
+          >
+            <RefreshCw size={16} className={isLoading ? 'animate-spin text-primary' : ''} />
+          </button>
+        </div>
       </div>
 
-      {/* 2. Carrusel de Tarjetas de Cuentas y Saldos (Estilo App Bancaria) */}
+      {/* 2. Carrusel de Tarjetas de Cuentas y Saldos (Adaptable: quitar/poner por empresa) */}
+      {enableBankFeed && (
       <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
         {/* Tarjeta 1: Total Disponible */}
         <div className="min-w-[200px] flex-1 p-4 rounded-3xl bg-linear-to-br from-slate-900 via-indigo-950 to-slate-900 text-white shadow-md border border-white/10 shrink-0">
@@ -291,7 +318,9 @@ export function MobileBankingFeed({
             <Wallet size={16} />
           </div>
           <div className="font-mono text-2xl font-black text-white leading-tight">
-            ${totalFunds.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {balancesVisible
+              ? `$${totalFunds.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              : '$ ••••••'}
           </div>
           <span className="text-[10px] text-slate-300 font-medium mt-1 block">
             Caja + Cuentas Bancarias
@@ -316,7 +345,9 @@ export function MobileBankingFeed({
             </div>
             <div>
               <div className="font-mono text-lg font-black text-foreground">
-                ${acc.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {balancesVisible
+                  ? `$${acc.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  : '$ •••••'}
               </div>
               <span className="text-[10px] text-slate-400 font-bold block mt-0.5">
                 {acc.type === 'bank' ? 'Banco / Transf.' : 'Efectivo / Gaveta'}
@@ -325,6 +356,7 @@ export function MobileBankingFeed({
           </div>
         ))}
       </div>
+      )}
 
       {/* 3. Feed Vertical de Movimientos Tipo App Bancaria */}
       <div className="space-y-2">

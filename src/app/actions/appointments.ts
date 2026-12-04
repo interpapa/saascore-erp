@@ -656,7 +656,8 @@ export async function updateAppointmentMetadataAction(
           clientUuid,
           effectivePrice,
           `Saldo pendiente de cita: ${currentAppt?.title || mergedMetadata.service_name || 'Servicio'}`,
-          actor
+          actor,
+          { revenueAccountCode: '4.1.02', revenueAccountName: 'Ingresos por Servicios Profesionales, Clínicos y Estéticos' }
         );
         if (debtRes.success) {
           mergedMetadata.debt_synced_amount = effectivePrice;

@@ -15,7 +15,7 @@ import { MobileDock } from '@/components/core/MobileDock';
 import { isSuperAdminEmail } from '@/lib/core/tenantSecurity';
 
 export default function RendoLayout({ children }: { children: ReactNode }) {
-  const { session } = useERPStore();
+  const { session, hasHydrated } = useERPStore();
   const actor = useActionActor();
   const router = useRouter();
   const pathname = usePathname();
@@ -29,6 +29,7 @@ export default function RendoLayout({ children }: { children: ReactNode }) {
   } | null>(null);
 
   useEffect(() => {
+    if (!hasHydrated) return;
     // Permitir acceso EXCLUSIVO a superadmins autenticados en lista blanca de Rendo Hub
     const isSuper = session?.role === 'superadmin' && isSuperAdminEmail(session?.userEmail);
     if (isSuper) {
@@ -37,13 +38,12 @@ export default function RendoLayout({ children }: { children: ReactNode }) {
       setIsAuthorized(false);
       router.replace('/dashboard');
     }
-  }, [session?.role, session?.userEmail, router]);
+  }, [hasHydrated, session?.role, session?.userEmail, router]);
 
   useEffect(() => {
     const isSuper = session?.role === 'superadmin' && isSuperAdminEmail(session?.userEmail);
-    if (isSuper && session?.userEmail) {
-      const activeActor = actor || { email: session.userEmail || '', role: 'superadmin' as any };
-      getSystemHealthAdminAction(activeActor)
+    if (isSuper && actor?.email) {
+      getSystemHealthAdminAction(actor)
         .then(res => {
           if (res.success && res.data) {
             setHealthData(res.data);

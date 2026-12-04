@@ -96,7 +96,7 @@ export function MobileDock() {
   const { currentTenant, session } = useERPStore();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
-  const isSuper = isSuperAdminEmail(session?.userEmail);
+  const isSuper = session?.role === 'superadmin' && isSuperAdminEmail(session?.userEmail);
   const isOwner = session?.role === 'owner';
   const userAllowed = session?.allowed_modules && session.allowed_modules.length > 0 ? session.allowed_modules : null;
 

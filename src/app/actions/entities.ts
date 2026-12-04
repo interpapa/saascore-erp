@@ -339,7 +339,8 @@ export async function adjustCustomerDebtAction(
   entityId: string,
   amount: number,
   concept: string,
-  actor: ActionActor
+  actor: ActionActor,
+  options?: { revenueAccountCode?: string; revenueAccountName?: string }
 ): Promise<{ success: boolean; newDebt?: number; error?: string }> {
   try {
     const securityCheck = await validateUserTenantAccess(actor, tenantId);
@@ -407,13 +408,13 @@ export async function adjustCustomerDebtAction(
         const lines = amount > 0 ? [
           {
             account_code: '1.1.02.01',
-            account_name: 'Clientes Nacionales (AR)',
+            account_name: 'Clientes Nacionales / Comerciales por Cobrar (AR)',
             debit: absAmount,
             credit: 0
           },
           {
-            account_code: '4.2.01',
-            account_name: 'Otros Ingresos / Ajustes por Cobrar',
+            account_code: options?.revenueAccountCode || '4.1.02',
+            account_name: options?.revenueAccountName || 'Ingresos por Servicios Profesionales, Clínicos y Estéticos',
             debit: 0,
             credit: absAmount
           }
@@ -581,12 +582,23 @@ export async function recordClientPaymentAction(
       },
     });
 
-    // Partida Doble Estricta NIIF: Débito a Caja 1.1.01.01 (o Bancos 1.1.01.02) y Crédito a AR 1.1.02.01
+    // Partida Doble Estricta NIIF discriminando Zelle (1.1.01.03), Binance (1.1.01.04), Efectivo Bs (1.1.01.06), Bancos (1.1.01.02) y Caja USD (1.1.01.01)
     const m = (method || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
-    const fundCode = ['card', 'tarjeta', 'transfer', 'transferencia', 'pago_movil', 'pagomovil', 'zelle', 'pos', 'bank', 'punto'].includes(m)
-      ? '1.1.01.02'
-      : '1.1.01.01';
-    const fundName = fundCode === '1.1.01.02' ? 'Bancos e Instituciones Financieras' : 'Caja Principal (Efectivo)';
+    let fundCode = '1.1.01.01';
+    let fundName = 'Caja Principal (Efectivo USD)';
+    if (['binance', 'binance_pay', 'usdt', 'crypto', 'cripto'].includes(m)) {
+      fundCode = '1.1.01.04';
+      fundName = 'Billeteras Digitales y Cripto (Binance / USDT)';
+    } else if (m === 'zelle') {
+      fundCode = '1.1.01.03';
+      fundName = 'Cuentas Bancarias y Digitales en Divisas (Zelle / USD)';
+    } else if (m === 'cash_ves') {
+      fundCode = '1.1.01.06';
+      fundName = 'Caja Efectivo Moneda Local (Bs)';
+    } else if (['card', 'tarjeta', 'transfer', 'transferencia', 'pago_movil', 'pagomovil', 'pos', 'bank', 'punto'].includes(m)) {
+      fundCode = '1.1.01.02';
+      fundName = 'Bancos Nacionales (Pago Móvil / Transferencias / POS)';
+    }
 
     const lines = [
       {
@@ -597,7 +609,7 @@ export async function recordClientPaymentAction(
       },
       {
         account_code: '1.1.02.01',
-        account_name: 'Clientes Nacionales (AR)',
+        account_name: 'Clientes Nacionales / Comerciales por Cobrar (AR)',
         debit: 0,
         credit: cleanAmount
       }
@@ -626,16 +638,17 @@ export async function recordClientPaymentAction(
           type: 'invoice',
           status: 'invoiced',
           document_number: `JE-PAY-${Date.now().toString().slice(-6)}`,
-          subtotal_amount: amount,
+          subtotal_amount: cleanAmount,
           tax_amount: 0,
-          total_amount: amount,
+          total_amount: cleanAmount,
           metadata: {
             actual_type: 'journal_entry',
             notes: `Asiento por abono a deuda (${entity.name}): ${concept}`,
             action: 'debt_payment',
             client_id: entityId,
             client_name: entity.name,
-            amount,
+            amount: cleanAmount,
+            payment_method: m || 'cash_usd',
             journal_lines: lines,
             timestamp: new Date().toISOString()
           }

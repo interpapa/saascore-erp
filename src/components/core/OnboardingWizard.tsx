@@ -1,18 +1,25 @@
 ﻿'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Rocket, Upload, CheckCircle2 } from 'lucide-react';
+import { useERPStore } from '@/store/useERPStore';
 
 export default function OnboardingWizard() {
-  const [isVisible, setIsVisible] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return !localStorage.getItem('Rendo_onboarding_completed');
-    }
-    return false;
-  });
+  const tenantId = useERPStore((s) => s.currentTenant?.id);
+  const storageKey = tenantId ? `Rendo_onboarding_completed:${tenantId}` : 'Rendo_onboarding_completed';
+  const [isVisible, setIsVisible] = useState(false);
   const [step, setStep] = useState(1);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && tenantId) {
+      setIsVisible(!localStorage.getItem(storageKey));
+    }
+  }, [storageKey, tenantId]);
+
   const handleComplete = () => {
-    localStorage.setItem('Rendo_onboarding_completed', 'true');
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(storageKey, 'true');
+    }
     setIsVisible(false);
   };
 

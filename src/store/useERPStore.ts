@@ -9,7 +9,7 @@ export interface Tenant {
   slug?: string;
   blocked: boolean;
   active_modules?: string[];
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, any>;
 }
 
 export interface SessionData {
@@ -34,7 +34,7 @@ interface ERPState {
   hasHydrated: boolean;
   impersonatedTenant: Tenant | null;
   originalTenant: Tenant | null;
-  
+
   setSession: (session: SessionData | null) => void;
   setCurrentTenant: (tenant: Tenant | null) => void;
   setHasHydrated: (state: boolean) => void;
@@ -50,32 +50,54 @@ export const useERPStore = create<ERPState>()(
       hasHydrated: false,
       impersonatedTenant: null,
       originalTenant: null,
-      
+
       setSession: (session) => set({ session }),
       setCurrentTenant: (tenant) => set({ currentTenant: tenant }),
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
-      
-      impersonateTenant: (tenant: Tenant) => set((state) => ({
-        originalTenant: state.originalTenant || state.currentTenant,
-        impersonatedTenant: tenant,
-        currentTenant: tenant,
-        session: state.session ? { ...state.session, tenantId: tenant.id } : null,
-      })),
 
-      stopImpersonation: () => set((state) => ({
-        currentTenant: state.originalTenant || state.currentTenant,
-        session: state.session && (state.originalTenant || state.currentTenant)
-          ? { ...state.session, tenantId: (state.originalTenant || state.currentTenant)!.id }
-          : state.session,
-        impersonatedTenant: null,
-        originalTenant: null,
-      })),
+      impersonateTenant: (tenant: Tenant) =>
+        set((state) => ({
+          originalTenant:
+            state.originalTenant ||
+            (state.currentTenant && state.currentTenant.id !== 'global-admin'
+              ? state.currentTenant
+              : null),
+          impersonatedTenant: tenant,
+          currentTenant: tenant,
+          session: state.session ? { ...state.session, tenantId: tenant.id } : null,
+        })),
+
+      stopImpersonation: () =>
+        set((state) => {
+          const restored = state.originalTenant;
+          return {
+            currentTenant: restored || null,
+            session: state.session
+              ? {
+                  ...state.session,
+                  tenantId: restored?.id || (null as any),
+                }
+              : null,
+            impersonatedTenant: null,
+            originalTenant: null,
+          };
+        }),
     }),
     {
       name: 'Rendo-erp-storage',
+      // Aislamiento por pestaña (sessionStorage): evita que pestañas distintas o Modo Soporte se pisen entre sí.
+      // La sesión autenticada persistente entre pestañas proviene de las cookies SSR de Supabase Auth.
       storage: createJSONStorage(() => {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          return window.localStorage;
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          try {
+            // Limpiar almacenamiento compartido legado en localStorage si quedó de versiones anteriores
+            if (window.localStorage?.getItem('Rendo-erp-storage')) {
+              window.localStorage.removeItem('Rendo-erp-storage');
+            }
+          } catch {
+            // ignore
+          }
+          return window.sessionStorage;
         }
         return {
           getItem: () => null,
@@ -88,38 +110,19 @@ export const useERPStore = create<ERPState>()(
         if (state?.session && isSessionExpired(state.session)) {
           state.setSession(null);
         }
-        // Blindaje Anti-Fuga: Purgar residuos de superadmin e impersonación si el email no es superadmin
         if (state) {
           const cleanEmail = state.session?.userEmail?.trim().toLowerCase();
           const isSuper = isSuperAdminEmail(cleanEmail);
           if (!isSuper) {
-            if (state.session && (state.session.role === 'superadmin' || state.session.role === 'admin')) {
+            if (
+              state.session &&
+              (state.session.role === 'superadmin' || state.session.role === 'admin')
+            ) {
               state.setSession({ ...state.session, role: 'owner' });
             }
             if (state.impersonatedTenant) {
               state.stopImpersonation();
             }
-            // CRÍTICO: Si el tenant actual en localStorage es una plantilla de superadmin (Rendo Corp demo),
-            // purgarla para que AuthProvider cargue el tenant propio del usuario
-            if (state.currentTenant?.id === '45b6404f-3469-4c42-99c1-85416a411f4f' || state.currentTenant?.id === '31ec279c-4216-48e1-905c-fbf4ea398e04') {
-              state.setCurrentTenant(null);
-              if (state.session) {
-                state.setSession({ ...state.session, tenantId: null as any });
-              }
-            }
-            // Auto-reparación específica para Djumbo si quedó atada a un tenant ajeno
-            if (cleanEmail === 'valerasilvamariajose@gmail.com') {
-              if (state.currentTenant?.id && state.currentTenant.id !== 'af6f32b9-2313-42e1-bdc5-e16e643a0cda') {
-                state.setCurrentTenant(null);
-                if (state.session) {
-                  state.setSession({ ...state.session, tenantId: null as any, role: 'owner' });
-                }
-              }
-            }
-          }
-          // Purgar impersonación residual de la plantilla demo rendo corp
-          if (state.impersonatedTenant?.id === '45b6404f-3469-4c42-99c1-85416a411f4f' || state.impersonatedTenant?.id === '31ec279c-4216-48e1-905c-fbf4ea398e04') {
-            state.stopImpersonation();
           }
         }
       },

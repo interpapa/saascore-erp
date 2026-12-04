@@ -137,9 +137,14 @@ export default function AdminUsersPage() {
         }
       }
 
-      const targetEmail = email || 'admin@rendo.com';
+      if (!email) {
+        setLoadError('Sesión de Super Administrador aún no verificada.');
+        setIsLoading(false);
+        return;
+      }
+
       const activeActor: any = actor || {
-        email: targetEmail,
+        email,
         role: 'superadmin' as const,
         token: token,
       };
@@ -174,7 +179,7 @@ export default function AdminUsersPage() {
   const handleOpenEdit = (user: any) => {
     setSelectedUser(user);
     setEditRole(user.primary_role || 'seller');
-    setEditTenantId(user.primary_tenant_id || (tenants[0]?.id || ''));
+    setEditTenantId(user.primary_tenant_id || '');
     setEditIsBanned(user.is_banned || false);
     
     // Módulos iniciales del usuario

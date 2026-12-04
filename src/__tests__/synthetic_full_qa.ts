@@ -32,10 +32,10 @@ export async function runSyntheticQAFullSuite() {
   // -------------------------------------------------------------------------
   console.log('\n🔵 [FASE 1] Verificación Multi-Tenant & Rendo Hub');
   
-  // 1.1 Verificación de SuperAdmin & Owner access
-  const isOwnerWhitelisted = isSuperAdminEmail('admin@rendo.com');
+  // 1.1 Verificación de SuperAdmin & anti-fallback
+  const isGenericBlocked = isSuperAdminEmail('admin@rendo.com');
   const isSuperadminWhitelisted = isSuperAdminEmail('interpapadavid2811@gmail.com');
-  assert.equal(isOwnerWhitelisted, true, 'El correo de administración debe estar en whitelist');
+  assert.equal(isGenericBlocked, false, 'El correo genérico admin@rendo.com NO debe estar en whitelist por seguridad');
   assert.equal(isSuperadminWhitelisted, true, 'El superadmin base debe estar en whitelist');
 
   const authUserSuper = isSuperAdminAuthUser({ email: 'super@rendo.com', app_metadata: { role: 'superadmin' } });

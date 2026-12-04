@@ -8,5 +8,3 @@ const supabaseAnonKey = getResolvedAnonKey();
 export const supabase = typeof window !== 'undefined'
   ? createBrowserClient(supabaseUrl, supabaseAnonKey)
   : createClient(supabaseUrl, supabaseAnonKey);
-
-export { supabaseAdmin } from './supabaseAdmin';

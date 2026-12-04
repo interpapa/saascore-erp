@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { getRuntimeTelemetryMetrics, measureTelemetry } from '@/lib/core/performanceTelemetry';
+import { getRuntimeTelemetryMetrics } from '@/lib/core/performanceTelemetry';
+import { resolveAuthenticatedUser } from '@/lib/core/authResolver';
+import { isSuperAdminAuthUser } from '@/lib/core/tenantSecurity';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,12 +29,28 @@ export async function GET(request: Request) {
     dbError = err instanceof Error ? err.message : String(err);
   }
 
+  // Ping público mínimo para monitores externos / uptime
   if (pingOnly) {
-    return NextResponse.json({
-      status: dbConnected ? 'ok' : 'error',
-      dbLatencyMs,
-      timestamp: new Date().toISOString(),
-    }, { status: dbConnected ? 200 : 503 });
+    return NextResponse.json(
+      {
+        status: dbConnected ? 'ok' : 'error',
+        dbLatencyMs,
+        timestamp: new Date().toISOString(),
+      },
+      { status: dbConnected ? 200 : 503 }
+    );
+  }
+
+  // Exigir SuperAdmin autenticado para detalles internos del servidor, memoria, errores BD y APM
+  const { user, tokenVerified } = await resolveAuthenticatedUser();
+  if (!tokenVerified || !user || !isSuperAdminAuthUser(user)) {
+    return NextResponse.json(
+      {
+        status: dbConnected ? 'ok' : 'degraded',
+        timestamp: new Date().toISOString(),
+      },
+      { status: dbConnected ? 200 : 503 }
+    );
   }
 
   const memory = process.memoryUsage();
@@ -51,22 +69,25 @@ export async function GET(request: Request) {
     healthStatus = 'degraded';
   }
 
-  return NextResponse.json({
-    status: healthStatus,
-    timestamp: new Date().toISOString(),
-    uptimeSeconds: Math.round(process.uptime()),
-    database: {
-      connected: dbConnected,
-      latencyMs: dbLatencyMs,
-      error: dbError,
+  return NextResponse.json(
+    {
+      status: healthStatus,
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      database: {
+        connected: dbConnected,
+        latencyMs: dbLatencyMs,
+        error: dbError,
+      },
+      system: {
+        nodeVersion: process.version,
+        platform: process.platform,
+        memoryMb,
+      },
+      apm: telemetryMetrics,
     },
-    system: {
-      nodeVersion: process.version,
-      platform: process.platform,
-      memoryMb,
-    },
-    apm: telemetryMetrics,
-  }, {
-    status: healthStatus === 'unhealthy' ? 503 : 200,
-  });
+    {
+      status: healthStatus === 'unhealthy' ? 503 : 200,
+    }
+  );
 }

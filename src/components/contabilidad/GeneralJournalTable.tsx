@@ -24,6 +24,7 @@ import {
   Split,
 } from 'lucide-react';
 import { voidSaleAction } from '@/app/actions/cashRegister';
+import { reverseManualJournalEntryAction } from '@/app/actions/accounting';
 import { useToast } from '@/components/core/ToastProvider';
 
 interface GeneralJournalTableProps {
@@ -115,19 +116,37 @@ export function GeneralJournalTable({
       toast({ variant: 'error', title: 'Error', description: 'No se identificó el inquilino o usuario.' });
       return;
     }
-    const confirm = window.confirm(`¿Confirmas la anulación del asiento ${entry.entry_number || entry.id}? Se generará el extorno contable y se revertirá el stock/saldo.`);
-    if (!confirm) return;
 
-    const docId = entry.document_id || (entry.id.startsWith('JE-DOC-') ? entry.id.replace('JE-DOC-', '') : entry.id);
+    const refStr = String(entry.source_document_ref || entry.entry_number || '');
+    const isManualOrNonSale =
+      !entry.document_id ||
+      refStr.startsWith('JE-MAN') ||
+      refStr.startsWith('JE-ARQ') ||
+      refStr.startsWith('JE-EXT') ||
+      entry.description.toLowerCase().includes('compra') ||
+      entry.description.toLowerCase().includes('nómina');
+
+    const promptText = isManualOrNonSale
+      ? `¿Generar asiento de extorno contable para revertir "${entry.entry_number || entry.description}"?`
+      : `¿Confirmas la anulación de la venta ${entry.entry_number || entry.id}? Se generará el extorno contable y se revertirá stock/deuda.`;
+
+    if (!window.confirm(promptText)) return;
 
     try {
       setIsVoiding(entry.id);
-      const res = await voidSaleAction(docId, 'Anulación desde Libro Diario', tenantId, actor);
+      const res = isManualOrNonSale
+        ? await reverseManualJournalEntryAction(entry.id, 'Extorno desde Libro Diario', tenantId, actor)
+        : await voidSaleAction(entry.document_id || entry.id, 'Anulación desde Libro Diario', tenantId, actor);
+
       if (res.success) {
-        toast({ variant: 'success', title: 'Asiento Anulado', description: 'Se generó la contrapartida contable con éxito.' });
+        toast({
+          variant: 'success',
+          title: isManualOrNonSale ? 'Extorno Contable Registrado' : 'Venta Anulada',
+          description: 'Se generó la contrapartida NIIF con éxito.',
+        });
         if (onRefresh) onRefresh();
       } else {
-        toast({ variant: 'error', title: 'No se pudo anular', description: res.error || 'Error al revertir asiento.' });
+        toast({ variant: 'error', title: 'No se pudo revertir', description: res.error || 'Error al revertir asiento.' });
       }
     } catch (err: any) {
       toast({ variant: 'error', title: 'Error de servidor', description: err.message });

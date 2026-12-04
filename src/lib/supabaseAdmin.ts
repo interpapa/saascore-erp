@@ -8,7 +8,8 @@
  * Solo usar en archivos que tengan 'use server' al inicio o en rutas de backend.
  */
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { getResolvedSupabaseUrl, getResolvedServiceRoleKey } from './supabaseConfig';
+import { getResolvedSupabaseUrl } from './supabaseConfig';
+import { getResolvedServiceRoleKey } from './supabaseServerConfig';
 
 let _supabaseAdminInstance: SupabaseClient | null = null;
 

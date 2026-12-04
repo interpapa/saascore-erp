@@ -20,7 +20,7 @@ export async function runSeguridadTests() {
   assert.equal(isSuperAdminAuthUser({ email: 'interpapadavid2811@gmail.com' }), true);
   assert.equal(isSuperAdminAuthUser({ email: 'staff@rendo.app', app_metadata: { role: 'superadmin' } }), true);
   assert.equal(isSuperAdminAuthUser({ email: 'staff@rendo.app', app_metadata: { is_superadmin: true } }), true);
-  assert.equal(isSuperAdminAuthUser({ email: 'staff@rendo.app', user_metadata: { role: 'superadmin' } }), true);
+  assert.equal(isSuperAdminAuthUser({ email: 'staff@rendo.app', user_metadata: { role: 'superadmin' } }), false, 'user_metadata modificable por el usuario jamás debe escalar a superadmin');
   assert.equal(isSuperAdminAuthUser({ email: 'usuario@tenant.com', app_metadata: { role: 'employee' } }), false);
   assert.equal(isSuperAdminAuthUser(null), false);
   console.log('  ✓ Claims y metadata de soporte técnico validados');

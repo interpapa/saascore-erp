@@ -35,11 +35,12 @@ function isMissingTableError(error: any): boolean {
  */
 export async function getMembershipsAction(tenantId: string, actor?: ActionActor) {
   try {
-    if (actor) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        return { success: false, error: securityCheck.error || 'Acceso denegado.', memberships: [] };
-      }
+    if (!actor?.email) {
+      return { success: false, error: 'Se requiere actor autenticado.', memberships: [] };
+    }
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.', memberships: [] };
     }
     
     const db = supabaseAdmin;

@@ -49,14 +49,11 @@ export function EmployeeDirectoryTab({ employees, tenantId, onRefresh }: Employe
   const actor = useActionActor();
   const currentTenant = useTenantResolver();
   const session = useERPStore((s) => s.session);
-  const effectiveActor: ActionActor = actor || (session?.userEmail ? { 
-    email: session.userEmail, 
+  const effectiveActor: ActionActor | undefined = actor || (session?.userEmail ? {
+    email: session.userEmail,
     role: (session?.role as any) || 'owner',
     token: session?.token
-  } : {
-    email: 'admin@rendo.com',
-    role: 'owner',
-  });
+  } : undefined);
 
   const tenantModules: string[] = (currentTenant?.active_modules && currentTenant.active_modules.length > 0)
     ? currentTenant.active_modules
@@ -348,6 +345,10 @@ export function EmployeeDirectoryTab({ employees, tenantId, onRefresh }: Employe
       updatedRoles = [...companyRoles, { name: trimmed, icon }];
     }
 
+    if (!effectiveActor?.email) {
+      toast({ variant: 'error', title: 'Sesión requerida', description: 'Inicia sesión para guardar puestos.' });
+      return;
+    }
     setCompanyRoles(updatedRoles);
     setIsSavingRolesToBackend(true);
     try {
@@ -387,6 +388,7 @@ export function EmployeeDirectoryTab({ employees, tenantId, onRefresh }: Employe
     const updatedRoles = companyRoles.map(r => 
       r.name.toLowerCase() === roleName.toLowerCase() ? { ...r, icon: newIcon } : r
     );
+    if (!effectiveActor?.email) return;
     setCompanyRoles(updatedRoles);
     setEditingRoleIconFor(null);
     try {
@@ -422,6 +424,7 @@ export function EmployeeDirectoryTab({ employees, tenantId, onRefresh }: Employe
       r.name.toLowerCase() === oldName.toLowerCase() ? { name: trimmed, icon } : r
     );
 
+    if (!effectiveActor?.email) return;
     setCompanyRoles(updatedRoles);
     setEditingRoleNameFor(null);
     setIsSavingRolesToBackend(true);
@@ -484,6 +487,10 @@ export function EmployeeDirectoryTab({ employees, tenantId, onRefresh }: Employe
    */
   const handleDeleteCompanyRole = async (roleToDelete: string) => {
     const updatedRoles = companyRoles.filter(r => r.name.toLowerCase() !== roleToDelete.toLowerCase());
+    if (!effectiveActor?.email) {
+      toast({ variant: 'error', title: 'Sesión requerida', description: 'Inicia sesión para guardar puestos.' });
+      return;
+    }
     setCompanyRoles(updatedRoles);
     setIsSavingRolesToBackend(true);
     try {
@@ -761,6 +768,11 @@ export function EmployeeDirectoryTab({ employees, tenantId, onRefresh }: Employe
           } : {}),
         },
       };
+
+      if (!effectiveActor?.email) {
+        toast({ variant: 'error', title: 'Sesión requerida', description: 'Inicia sesión nuevamente.' });
+        return;
+      }
 
       let res: any;
       let primaryError = '';

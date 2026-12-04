@@ -115,7 +115,11 @@ export async function POST(req: Request) {
         .eq('id', id)
         .maybeSingle();
 
-      const targetTenantId = existingItem?.tenant_id || tenantId;
+      if (existingItem && existingItem.tenant_id !== tenantId) {
+        return NextResponse.json({ success: false, error: 'Acceso denegado: el artículo pertenece a otra empresa.' }, { status: 403 });
+      }
+
+      const targetTenantId = tenantId;
 
       const updatePayload: any = { ...(input || {}) };
       if (updatePayload.stock_quantity !== undefined) {
@@ -171,7 +175,11 @@ export async function POST(req: Request) {
         .eq('id', id)
         .maybeSingle();
 
-      const targetTenantId = existingItem?.tenant_id || tenantId;
+      if (existingItem && existingItem.tenant_id !== tenantId) {
+        return NextResponse.json({ success: false, error: 'Acceso denegado: el artículo pertenece a otra empresa.' }, { status: 403 });
+      }
+
+      const targetTenantId = tenantId;
 
       let { error } = await supabaseAdmin
         .from('items')

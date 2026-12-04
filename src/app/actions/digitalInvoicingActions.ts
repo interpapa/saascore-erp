@@ -492,7 +492,7 @@ export async function convertQuoteToDeliveryAndInvoiceAction(
         return { success: false, error: invoiceRes.error || 'Fallo en facturación digital.' };
       }
 
-      // Marcar documento origen como 'invoiced'
+      // Marcar documento origen como 'invoiced' aislado por tenant_id
       await supabaseAdmin
         .from('documents')
         .update({
@@ -503,7 +503,8 @@ export async function convertQuoteToDeliveryAndInvoiceAction(
             linked_invoice_number: invoiceRes.document.document_number,
           },
         })
-        .eq('id', quote.id);
+        .eq('id', quote.id)
+        .eq('tenant_id', tenantId);
 
       return { success: true, documentId: invoiceRes.document.id, document: invoiceRes.document };
     }
@@ -587,23 +588,34 @@ export async function recordFiscalRetentionVoucherAction(
           net_payable_usd: newNetPayable,
         },
       })
-      .eq('id', invoice.id);
+      .eq('id', invoice.id)
+      .eq('tenant_id', tenantId);
 
-    // Ajustar cuenta del cliente
+    // Ajustar cuenta del cliente aislada por tenant_id y sincronizando total_debt + outstanding_debt
     if (invoice.entity_id && totalRetentions.toNumber() > 0) {
-      const { data: ent } = await supabaseAdmin.from('entities').select('metadata').eq('id', invoice.entity_id).single();
+      const { data: ent } = await supabaseAdmin
+        .from('entities')
+        .select('metadata')
+        .eq('id', invoice.entity_id)
+        .eq('tenant_id', tenantId)
+        .single();
       if (ent) {
         const entMeta = (typeof ent.metadata === 'object' && ent.metadata !== null) ? (ent.metadata as Record<string, any>) : {};
-        const curDebt = new Decimal(entMeta.outstanding_debt || entMeta.balance || 0);
+        const curDebt = new Decimal(entMeta.total_debt ?? entMeta.outstanding_debt ?? entMeta.balance ?? 0);
         const newDebt = Decimal.max(0, curDebt.minus(totalRetentions)).toNumber();
 
-        await supabaseAdmin.from('entities').update({
-          metadata: {
-            ...entMeta,
-            outstanding_debt: newDebt,
-            balance: newDebt,
-          },
-        }).eq('id', invoice.entity_id);
+        await supabaseAdmin
+          .from('entities')
+          .update({
+            metadata: {
+              ...entMeta,
+              total_debt: newDebt,
+              outstanding_debt: newDebt,
+              balance: newDebt,
+            },
+          })
+          .eq('id', invoice.entity_id)
+          .eq('tenant_id', tenantId);
       }
     }
 

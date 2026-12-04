@@ -105,8 +105,8 @@ export default function ProduccionPage() {
 
   // Cargar datos
   const loadData = useCallback(async () => {
-    if (!currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
     setLoading(true);
 
     try {
@@ -137,8 +137,8 @@ export default function ProduccionPage() {
 
   // Simulación de stock cuando cambia la receta o la cantidad de lotes
   useEffect(() => {
-    if (!selectedRecipeToProduce || !currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!selectedRecipeToProduce || !currentTenant?.id || !actor) return;
+    const safeActor: ActionActor = actor;
 
     let isMounted = true;
     setIsSimulating(true);
@@ -171,8 +171,11 @@ export default function ProduccionPage() {
 
   // Ejecutar orden de producción (fabricar y descontar stock)
   const handleExecuteProduction = async () => {
-    if (!selectedRecipeToProduce || !currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!selectedRecipeToProduce || !currentTenant?.id || !actor) {
+      showToast('Sesión aún cargando, intenta nuevamente', 'warning');
+      return;
+    }
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {
@@ -324,7 +327,11 @@ export default function ProduccionPage() {
       return;
     }
 
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!actor) {
+      showToast('Sesión aún cargando, intenta nuevamente', 'warning');
+      return;
+    }
+    const safeActor: ActionActor = actor;
     setProcessing(true);
 
     try {
@@ -366,7 +373,11 @@ export default function ProduccionPage() {
   const handleDeleteRecipe = async (recipeId: string) => {
     if (!confirm('¿Estás seguro de eliminar esta receta? No afectará los productos ya fabricados.')) return;
     if (!currentTenant?.id) return;
-    const safeActor: ActionActor = actor || { email: 'admin@rendo.com', role: 'owner' };
+    if (!actor) {
+      showToast('Sesión aún cargando, intenta nuevamente', 'warning');
+      return;
+    }
+    const safeActor: ActionActor = actor;
 
     try {
       const res = await deleteRecipeAction(currentTenant.id, recipeId, safeActor);

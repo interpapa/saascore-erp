@@ -5,6 +5,8 @@ import { writeAuditLog } from '@/lib/core/auditLogger';
 import { validateUserTenantAccess } from '@/lib/core/tenantSecurity';
 import { revalidatePath } from 'next/cache';
 import { ActionActor } from './entities';
+import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import Decimal from 'decimal.js';
 import { isValidUUID, isTemporaryId, sanitizeUUID } from '@/lib/core/uuid';
 
@@ -398,6 +400,60 @@ export async function updateDocumentStatusAction(
 
     if (error) throw new Error('Error al actualizar estado: ' + error.message);
 
+    // Contabilizar pago a proveedor si es Orden de Compra pasando a 'paid' / 'completed'
+    if (status === 'paid' && (currentDoc.type === 'purchase_order' || (currentDoc as any).type === 'purchase')) {
+      try {
+        const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
+        const payAmt = new Decimal(Number((updatedDoc as any).total_amount || 0)).toDecimalPlaces(2).toNumber();
+        if (contCheck.authorized && payAmt > 0) {
+          const payLines = [
+            {
+              account_code: '2.1.01.01',
+              account_name: 'Proveedores Nacionales por Pagar (AP)',
+              debit: payAmt,
+              credit: 0,
+            },
+            {
+              account_code: '1.1.01.01',
+              account_name: 'Caja Principal (Efectivo USD)',
+              debit: 0,
+              credit: payAmt,
+            },
+          ];
+          const kRes = await createKernelJournalEntry({
+            tenant_id: tenantId,
+            document_id: updatedDoc.id,
+            entry_date: new Date().toISOString(),
+            description: `Pago a proveedor ${(updatedDoc as any).document_number || updatedDoc.id}`,
+            lines: payLines,
+          });
+          if (!kRes.success) {
+            await supabaseAdmin.from('documents').insert([
+              {
+                tenant_id: tenantId,
+                entity_id: (updatedDoc as any).entity_id || null,
+                type: 'invoice',
+                status: 'invoiced',
+                document_number: `JE-PO-PAY-${Date.now().toString().slice(-6)}`,
+                subtotal_amount: payAmt,
+                tax_amount: 0,
+                total_amount: payAmt,
+                metadata: {
+                  actual_type: 'journal_entry',
+                  source_document_id: updatedDoc.id,
+                  notes: `Pago a proveedor ${(updatedDoc as any).document_number || ''}`,
+                  journal_lines: payLines,
+                  timestamp: new Date().toISOString(),
+                },
+              },
+            ]);
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
     revalidatePath('/compras');
     revalidatePath('/calendario');
     revalidatePath('/contabilidad');
@@ -519,6 +575,74 @@ export async function receivePurchaseOrderAction(
       .single();
 
     if (updateErr) throw updateErr;
+
+    // Asiento contable NIC 2 al recibir Orden de Compra (Inventario 1.1.03.01 + IVA Crédito 1.1.04.01 vs Proveedores 2.1.01.01)
+    try {
+      const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
+      const totalAmt = new Decimal(Number(po.total_amount || 0)).toDecimalPlaces(2).toNumber();
+      const taxAmt = new Decimal(Number(po.tax_amount || 0)).toDecimalPlaces(2).toNumber();
+      const subAmt = new Decimal(Number(po.subtotal_amount ?? (totalAmt - taxAmt))).toDecimalPlaces(2).toNumber();
+
+      if (contCheck.authorized && totalAmt > 0) {
+        const creditCode = isAlreadyPaid ? '1.1.01.01' : '2.1.01.01';
+        const creditName = isAlreadyPaid ? 'Caja Principal (Efectivo USD)' : 'Proveedores Nacionales por Pagar (AP)';
+        const receiptLines = [
+          {
+            account_code: '1.1.03.01',
+            account_name: 'Inventario de Mercancías para la Venta',
+            debit: subAmt,
+            credit: 0,
+          },
+          ...(taxAmt > 0
+            ? [
+                {
+                  account_code: '1.1.04.01',
+                  account_name: 'IVA Crédito Fiscal (Compras y Gastos)',
+                  debit: taxAmt,
+                  credit: 0,
+                },
+              ]
+            : []),
+          {
+            account_code: creditCode,
+            account_name: creditName,
+            debit: 0,
+            credit: totalAmt,
+          },
+        ];
+
+        const kRes = await createKernelJournalEntry({
+          tenant_id: tenantId,
+          document_id: po.id,
+          entry_date: new Date().toISOString(),
+          description: `Recepción Inventario OC ${po.document_number}`,
+          lines: receiptLines,
+        });
+        if (!kRes.success) {
+          await supabaseAdmin.from('documents').insert([
+            {
+              tenant_id: tenantId,
+              entity_id: po.entity_id || null,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-REC-${Date.now().toString().slice(-6)}`,
+              subtotal_amount: totalAmt,
+              tax_amount: 0,
+              total_amount: totalAmt,
+              metadata: {
+                actual_type: 'journal_entry',
+                source_document_id: po.id,
+                notes: `Recepción Inventario OC ${po.document_number}`,
+                journal_lines: receiptLines,
+                timestamp: new Date().toISOString(),
+              },
+            },
+          ]);
+        }
+      }
+    } catch {
+      // non-fatal
+    }
 
     await writeAuditLog({
       tenant_id: tenantId,

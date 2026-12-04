@@ -6,10 +6,11 @@
 
 ## 1. Arquitectura del Store Cliente (`src/store/useERPStore.ts`)
 
-Rendo ERP utiliza **Zustand** con persistencia en `localStorage` (clave: `Rendo-erp-storage`) y rehidratación asíncrona.
+Rendo ERP utiliza **Zustand** con persistencia aislada por pestaña en **`window.sessionStorage`** (clave: `Rendo-erp-storage`, limpiando cualquier residuo heredado de `localStorage['Rendo-erp-storage']`) y rehidratación asíncrona. Esto evita contaminación cruzada entre pestañas (ej. Modo Soporte en `/admin` en una pestaña vs empresa propia en otra). Las claves auxiliares en `localStorage` (`Rendo_pos_cart:${tenantId}`, `Rendo_pos_held_tickets:${tenantId}`, `rendo_mobile_dock:${tenantId}`, formularios de onboarding/odontología) se prefijan por `tenantId`.
 
-* **Blindaje SSR / Node 22/24:** La función `createJSONStorage` evalúa `typeof window !== 'undefined' && window.localStorage`. En el servidor (Node) devuelve un adapter dummy inerte (`getItem: () => null, setItem: () => {}, removeItem: () => {}`), previniendo caídas con `ReferenceError: localStorage is not defined` durante el renderizado de Server Components.
-* **Resolución de Tenant Dual (Server Action + Client Fallback):** Tanto `login/page.tsx` como `AuthProvider.tsx` intentan primero `getUserTenant` (Server Action saneada con `JSON.parse(JSON.stringify)` para cumplir el protocolo Flight RPC de React 19). Si la Server Action tiene latencia o falla, se ejecuta un fallback directo vía cliente Supabase consultando `user_tenants` y `tenants`, gracias a las políticas RLS añadidas en PostgreSQL.
+* **Blindaje SSR / Node 22/24:** La función `createJSONStorage` evalúa `typeof window !== 'undefined' && window.sessionStorage`. En el servidor (Node) devuelve un adapter dummy inerte (`getItem: () => null, setItem: () => {}, removeItem: () => {}`), previniendo caídas con `ReferenceError: sessionStorage is not defined` durante el renderizado de Server Components.
+* **Menú Principal Limpio & Aislamiento de Clientes (`getMyOwnTenantsAction` + `TenantSwitcher`):** El selector del menú ERP (`TenantSwitcher`) consulta exclusivamente las empresas propias/asociadas directamente al usuario en `user_tenants` via `getMyOwnTenantsAction`. El superadmin no ve empresas de clientes en su menú principal ERP; para dar soporte a un cliente debe usar el panel `/admin` (Modo Soporte).
+* **Zero-Trust Auth (`src/lib/core/authResolver.ts` + `useActionActor`):** `resolveAuthenticatedUser(actorToken)` verifica criptográficamente el JWT en Servidor vía `actorToken`, header `Authorization: Bearer` o cookies SSR Supabase (incluyendo formato `base64-` y chunks `.0/.1`). En contexto HTTP no se permite bypass por email ni elevación por `user_metadata.role`, ni existe ningún fallback `'admin@rendo.com'`. `useActionActor` escucha `onAuthStateChange` para propagar tokens renovados automáticamente.
 
 ### Estado Principal (`ERPState`):
 * **`session: SessionData | null`**:

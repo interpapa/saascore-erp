@@ -11,8 +11,6 @@ import { isSuperAdminEmail } from '@/lib/core/tenantSecurity';
 import { DEFAULT_ENABLED_MODULES } from '@/lib/core/kernel/moduleRegistry';
 import { useERPStore } from '@/store/useERPStore';
 
-const PRIMARY_DEFAULT_TENANT_ID = '45b6404f-3469-4c42-99c1-85416a411f4f';
-
 export default function LoginPage() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
@@ -97,6 +95,7 @@ export default function LoginPage() {
       if (signInError) throw signInError;
 
       setStatusMessage('Acceso concedido. Entrando al sistema...');
+      useERPStore.getState().stopImpersonation();
 
       const isSuper = isSuperAdminEmail(cleanEmail);
 

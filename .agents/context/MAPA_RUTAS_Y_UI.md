@@ -26,7 +26,7 @@ Existen **3 mecanismos reales de navegación** en el sistema:
 * **Función:** Navegación auxiliar en escritorio.
 * **Comportamiento:**
   - `Breadcrumbs` interactivos para saber la ruta activa.
-  - `TenantSwitcher` interactivo: selector desplegable de negocio activo para Superadmins con soporte de cambio de empresa en vivo.
+  - `TenantSwitcher` interactivo: selector desplegable exclusivo de empresas propias del usuario (`getMyOwnTenantsAction`). Para acceder a empresas de clientes como Superadmin, se utiliza el panel `/admin` (Modo Soporte), evitando contaminación del menú principal.
   - Gatillo de `CommandPalette` (`Ctrl + K` o lupa) para búsqueda rápida global.
   - Notificaciones y selector de tema claro/oscuro.
   - Se oculta automáticamente cuando se abre cualquier modal para no interferir visualmente.
@@ -47,7 +47,7 @@ Existen **3 mecanismos reales de navegación** en el sistema:
 | `/clientes` | `src/app/(erp)/clientes/page.tsx` | ~41 KB | Directorio CRM de pacientes y clientes, saldos deudores, abonos, historial de visitas y etiquetas. |
 | `/inventario` | `src/app/(erp)/inventario/page.tsx` | ~64 KB | Catálogo de productos/servicios, existencias físicas, precios, costos, stock crítico y ajustes de Kardex. |
 | `/compras` | `src/app/(erp)/compras/page.tsx` | ~8.5 KB | Órdenes de compra a proveedores, recepción de mercancía y conciliación 3-Way Match. |
-| `/contabilidad` | `src/app/(erp)/contabilidad/page.tsx` | ~15 KB | Libro mayor de doble partida NIIF, asientos automáticos de ventas/gastos, balance de comprobación. |
+| `/contabilidad` | `src/app/(erp)/contabilidad/page.tsx` | ~22 KB | Libro mayor NIIF unificado, Balance de Comprobación de 6 Columnas (Saldos Iniciales/Movimiento/Finales + jerarquía 1–4 + $0 toggle), Balance General (`BalanceSheetCard`), Estado de Resultados NIIF (`IncomeStatementCard`), Libro Mayor Analítico por cuenta (`AccountLedgerDrawer`) y controles adaptables por empresa (`TenantAccountingControls` para quitar/poner balances y perfil sectorial). |
 | `/estadisticas` | `src/app/(erp)/estadisticas/page.tsx` | ~101 KB | Gráficos ejecutivos, ventas históricas, top productos, márgenes y métricas de desempeño. |
 | `/suscripciones` | `src/app/(erp)/suscripciones/page.tsx` | ~78 KB | Facturación recurrente, mensualidades de membresías, academias o pólizas. |
 

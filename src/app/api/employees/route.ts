@@ -39,22 +39,28 @@ export async function GET(req: NextRequest) {
       }, { status: 400 });
     }
 
-    // 1. Verificación de seguridad
-    if (actorEmail) {
-      const securityCheck = await validateUserTenantAccess({ email: actorEmail }, tenantId);
-      if (!securityCheck.authorized) {
-        logStep('security_check', 'Validación de acceso multi-tenant', 'error', securityCheck.error || 'Acceso denegado');
-        return NextResponse.json({
-          success: false,
-          error: securityCheck.error || 'Acceso denegado a esta empresa.',
-          errorCode: 'UNAUTHORIZED_TENANT_ACCESS',
-          trace,
-        }, { status: 403 });
-      }
-      logStep('security_check', 'Validación de acceso multi-tenant', 'ok', `Rol: ${securityCheck.effectiveRole || 'autorizado'}`);
-    } else {
-      logStep('security_check', 'Validación de acceso multi-tenant', 'warning', 'Consulta ejecutada sin actor explícito');
+    // 1. Verificación de seguridad obligatoria Zero-Trust
+    if (!actorEmail) {
+      logStep('security_check', 'Validación de acceso multi-tenant', 'error', 'Actor no especificado');
+      return NextResponse.json({
+        success: false,
+        error: 'Se requiere actor autenticado.',
+        errorCode: 'UNAUTHORIZED_TENANT_ACCESS',
+        trace,
+      }, { status: 401 });
     }
+    const bearer = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || undefined;
+    const securityCheck = await validateUserTenantAccess({ email: actorEmail, role: 'seller', token: bearer }, tenantId);
+    if (!securityCheck.authorized) {
+      logStep('security_check', 'Validación de acceso multi-tenant', 'error', securityCheck.error || 'Acceso denegado');
+      return NextResponse.json({
+        success: false,
+        error: securityCheck.error || 'Acceso denegado a esta empresa.',
+        errorCode: 'UNAUTHORIZED_TENANT_ACCESS',
+        trace,
+      }, { status: 403 });
+    }
+    logStep('security_check', 'Validación de acceso multi-tenant', 'ok', `Rol: ${securityCheck.effectiveRole || 'autorizado'}`);
 
     // 2. Consulta a Base de Datos
     logStep('db_query', 'Consulta en tabla entities (type = employee)', 'ok', `Consultando hasta ${limit} registros`);
@@ -144,20 +150,27 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    // 1. Verificación de Seguridad
-    if (actor?.email) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        logStep('security_check', 'Validación de acceso multi-tenant', 'error', securityCheck.error || 'Acceso denegado');
-        return NextResponse.json({
-          success: false,
-          error: securityCheck.error || 'Acceso denegado a esta empresa.',
-          errorCode: 'UNAUTHORIZED_TENANT_ACCESS',
-          trace,
-        }, { status: 403 });
-      }
-      logStep('security_check', 'Validación de acceso multi-tenant', 'ok', `Rol: ${securityCheck.effectiveRole || 'autorizado'}`);
+    // 1. Verificación de Seguridad obligatoria Zero-Trust
+    if (!actor?.email) {
+      logStep('security_check', 'Validación de acceso multi-tenant', 'error', 'Actor no especificado');
+      return NextResponse.json({
+        success: false,
+        error: 'Se requiere actor autenticado.',
+        errorCode: 'UNAUTHORIZED_TENANT_ACCESS',
+        trace,
+      }, { status: 401 });
     }
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      logStep('security_check', 'Validación de acceso multi-tenant', 'error', securityCheck.error || 'Acceso denegado');
+      return NextResponse.json({
+        success: false,
+        error: securityCheck.error || 'Acceso denegado a esta empresa.',
+        errorCode: 'UNAUTHORIZED_TENANT_ACCESS',
+        trace,
+      }, { status: 403 });
+    }
+    logStep('security_check', 'Validación de acceso multi-tenant', 'ok', `Rol: ${securityCheck.effectiveRole || 'autorizado'}`);
 
     // ==========================================
     // ACCIÓN 1: CREATE

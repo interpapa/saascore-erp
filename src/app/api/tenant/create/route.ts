@@ -2,29 +2,49 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { DEFAULT_ENABLED_MODULES } from '@/lib/core/kernel/moduleRegistry';
 import { writeAuditLog } from '@/lib/core/auditLogger';
+import { resolveAuthenticatedUser } from '@/lib/core/authResolver';
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { userId, userEmail, businessName } = body as {
+    const { userId, userEmail, businessName, token } = body as {
       userId?: string;
       userEmail?: string;
       businessName?: string;
+      token?: string;
     };
 
+    const { user, tokenVerified } = await resolveAuthenticatedUser(token);
+    if (!tokenVerified || !user) {
+      return NextResponse.json(
+        { success: false, error: 'Sesión no autenticada o expirada.' },
+        { status: 401 }
+      );
+    }
+
     const cleanName = (businessName || '').trim();
-    const cleanEmail = (userEmail || '').trim().toLowerCase();
+    const verifiedEmail = (user.email || '').trim().toLowerCase();
+    const verifiedUserId = user.id;
+
+    if (userEmail && userEmail.trim().toLowerCase() !== verifiedEmail) {
+      return NextResponse.json(
+        { success: false, error: 'Falsificación de identidad detectada.' },
+        { status: 403 }
+      );
+    }
+    if (userId && userId !== verifiedUserId) {
+      return NextResponse.json(
+        { success: false, error: 'Falsificación de ID de usuario detectada.' },
+        { status: 403 }
+      );
+    }
+
+    const cleanEmail = verifiedEmail;
+    const effectiveUserId = verifiedUserId;
 
     if (!cleanName || cleanName.length < 2) {
       return NextResponse.json(
         { success: false, error: 'El nombre de la empresa debe tener al menos 2 caracteres.' },
-        { status: 400 }
-      );
-    }
-
-    if (!cleanEmail && !userId) {
-      return NextResponse.json(
-        { success: false, error: 'Se requiere la sesión o correo del usuario para registrar la empresa.' },
         { status: 400 }
       );
     }
@@ -34,7 +54,7 @@ export async function POST(req: Request) {
     // 0. Idempotencia: Verificar si el usuario ya tiene una empresa vinculada previamente
     let query = db.from('user_tenants').select('tenant_id, role');
     if (cleanEmail) query = query.ilike('user_email', cleanEmail);
-    else if (userId) query = query.eq('user_id', userId);
+    else if (effectiveUserId) query = query.eq('user_id', effectiveUserId);
 
     const { data: existingLinks } = await query.limit(1);
     if (existingLinks && existingLinks.length > 0) {
@@ -61,6 +81,7 @@ export async function POST(req: Request) {
       metadata: {
         created_at: new Date().toISOString(),
         plan: 'pro',
+        owner_email: cleanEmail,
         active_modules: DEFAULT_ENABLED_MODULES,
       }
     };
@@ -105,7 +126,7 @@ export async function POST(req: Request) {
       role: 'owner',
     };
     if (cleanEmail) linkPayload.user_email = cleanEmail;
-    if (userId) linkPayload.user_id = userId;
+    if (effectiveUserId) linkPayload.user_id = effectiveUserId;
 
     let { error: linkError } = await db
       .from('user_tenants')
@@ -114,7 +135,7 @@ export async function POST(req: Request) {
     if (linkError) {
       const fallbackLink = cleanEmail 
         ? { user_email: cleanEmail, tenant_id: tenant.id, role: 'owner' } 
-        : { user_id: userId, tenant_id: tenant.id, role: 'owner' };
+        : { user_id: effectiveUserId, tenant_id: tenant.id, role: 'owner' };
       const retryLink = await db.from('user_tenants').insert([fallbackLink]);
       linkError = retryLink.error;
     }

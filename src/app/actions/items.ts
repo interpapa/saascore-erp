@@ -10,6 +10,8 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { ActionActor } from './entities';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
+import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import Decimal from 'decimal.js';
 
 function safeRevalidate(path: string) {
   try {
@@ -618,6 +620,87 @@ export async function adjustItemStockAction(
             console.warn('[adjustItemStockAction] Advertencia al asentar movimiento en caja chica:', cashErr);
           }
         }
+
+        // Asiento contable NIC 2 por reposición de mercancía (1.1.03.01 vs Caja 1.1.01.01 o AP 2.1.01.01)
+        try {
+          const contCheck = await assertModuleEnabled(targetTenantId, 'contabilidad');
+          const cleanCost = new Decimal(safeTotalCost).toDecimalPlaces(2).toNumber();
+          if (contCheck.authorized && cleanCost > 0) {
+            const payFromCash = expenseData.paymentSource === 'cash' || !expenseData.paymentSource;
+            const creditCode = payFromCash ? '1.1.01.01' : '2.1.01.01';
+            const creditName = payFromCash ? 'Caja Principal (Efectivo USD)' : 'Proveedores Nacionales por Pagar (AP)';
+            const restockLines = [
+              { account_code: '1.1.03.01', account_name: 'Inventario de Mercancías para la Venta', debit: cleanCost, credit: 0 },
+              { account_code: creditCode, account_name: creditName, debit: 0, credit: cleanCost },
+            ];
+            const kRes = await createKernelJournalEntry({
+              tenant_id: targetTenantId,
+              document_id: purchaseDocId || undefined,
+              entry_date: new Date().toISOString(),
+              description: `Reposición Inventario ${item.name} (+${quantityDelta} uds)`,
+              lines: restockLines,
+            });
+            if (!kRes.success) {
+              await supabaseAdmin.from('documents').insert([{
+                tenant_id: targetTenantId,
+                type: 'invoice',
+                status: 'invoiced',
+                document_number: `JE-STK-${Date.now().toString().slice(-6)}`,
+                subtotal_amount: cleanCost,
+                tax_amount: 0,
+                total_amount: cleanCost,
+                metadata: {
+                  actual_type: 'journal_entry',
+                  source_document_id: purchaseDocId,
+                  notes: `Reposición Inventario ${item.name} (+${quantityDelta} uds)`,
+                  journal_lines: restockLines,
+                  timestamp: new Date().toISOString(),
+                }
+              }]);
+            }
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+
+    // Asiento por Merma / Pérdida de Inventario si es ajuste negativo con costo unitario > 0
+    if (quantityDelta < 0 && Number(item.cost || 0) > 0) {
+      try {
+        const contCheck = await assertModuleEnabled(targetTenantId, 'contabilidad');
+        const lossAmt = new Decimal(Math.abs(quantityDelta)).times(Number(item.cost || 0)).toDecimalPlaces(2).toNumber();
+        if (contCheck.authorized && lossAmt > 0) {
+          const lossLines = [
+            { account_code: '5.1.04', account_name: 'Mermas, Pérdidas y Ajustes de Inventario', debit: lossAmt, credit: 0 },
+            { account_code: '1.1.03.01', account_name: 'Inventario de Mercancías para la Venta', debit: 0, credit: lossAmt },
+          ];
+          const kRes = await createKernelJournalEntry({
+            tenant_id: targetTenantId,
+            entry_date: new Date().toISOString(),
+            description: `Merma / Salida de Inventario ${item.name} (${quantityDelta} uds)`,
+            lines: lossLines,
+          });
+          if (!kRes.success) {
+            await supabaseAdmin.from('documents').insert([{
+              tenant_id: targetTenantId,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-MRM-${Date.now().toString().slice(-6)}`,
+              subtotal_amount: lossAmt,
+              tax_amount: 0,
+              total_amount: lossAmt,
+              metadata: {
+                actual_type: 'journal_entry',
+                notes: `Merma / Salida de Inventario ${item.name} (${quantityDelta} uds)`,
+                journal_lines: lossLines,
+                timestamp: new Date().toISOString(),
+              }
+            }]);
+          }
+        }
+      } catch {
+        // non-fatal
       }
     }
 

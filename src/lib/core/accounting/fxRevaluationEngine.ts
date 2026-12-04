@@ -1,8 +1,8 @@
 /**
  * Rendo - Motor de Revaluación por Diferencia en Cambio (NIIF 21 / IAS 21)
- * 
- * Calcula y genera los asientos de ajuste por la variación en la tasa oficial
- * de cambio (BCV / Banco Central) sobre partidas monetarias en moneda extranjera (USD/EUR).
+ *
+ * Calcula y genera los asientos de ajuste en moneda funcional (USD) por la variación
+ * en la tasa oficial de cambio (BCV) sobre partidas monetarias denominadas en VES.
  */
 
 import { getExchangeRate, convertUSDToLocal } from '@/lib/core/currencyEngine';
@@ -12,7 +12,8 @@ import Decimal from 'decimal.js';
 export interface FXRevaluationResult {
   previousRate: number;
   currentRate: number;
-  unrealizedGainLoss: number;
+  unrealizedGainLossUsd: number;
+  unrealizedGainLossVes: number;
   adjustedLocalTotal: number;
   journalEntryId?: string;
 }
@@ -26,13 +27,18 @@ export async function processFXRevaluation(
     const currentFx = await getExchangeRate('VES', tenantId);
     const newRate = currentFx.rate;
 
-    if (newRate === historicalBookedRate) {
+    if (!newRate || newRate <= 0 || !historicalBookedRate || historicalBookedRate <= 0) {
+      return { success: false, error: 'Tasas de cambio inválidas para ejecutar la revaluación NIC 21.' };
+    }
+
+    if (newRate === historicalBookedRate || totalUSDReceivables <= 0) {
       return {
         success: true,
         result: {
           previousRate: historicalBookedRate,
           currentRate: newRate,
-          unrealizedGainLoss: 0,
+          unrealizedGainLossUsd: 0,
+          unrealizedGainLossVes: 0,
           adjustedLocalTotal: convertUSDToLocal(totalUSDReceivables, newRate),
         },
       };
@@ -40,29 +46,62 @@ export async function processFXRevaluation(
 
     const previousLocal = new Decimal(totalUSDReceivables).times(historicalBookedRate);
     const newLocal = new Decimal(totalUSDReceivables).times(newRate);
-    const diffDecimal = newLocal.minus(previousLocal).toDecimalPlaces(2);
-    const diffAmount = diffDecimal.toNumber();
+    const diffVesDecimal = newLocal.minus(previousLocal).toDecimalPlaces(2);
+    // CRÍTICO NIC 21: Convertir la variación en VES a moneda funcional USD dividiendo entre la tasa vigente
+    const diffUsdDecimal = diffVesDecimal.dividedBy(newRate).toDecimalPlaces(2);
+    const diffUsd = diffUsdDecimal.toNumber();
+
+    if (Math.abs(diffUsd) === 0) {
+      return {
+        success: true,
+        result: {
+          previousRate: historicalBookedRate,
+          currentRate: newRate,
+          unrealizedGainLossUsd: 0,
+          unrealizedGainLossVes: diffVesDecimal.toNumber(),
+          adjustedLocalTotal: newLocal.toNumber(),
+        },
+      };
+    }
 
     let entryResult;
-    if (diffAmount > 0) {
-      // Ganancia no realizada por diferencia en cambio
+    if (diffUsd > 0) {
       entryResult = await createKernelJournalEntry({
         tenant_id: tenantId,
-        description: `Ajuste por Revaluación Cambiaria (Tasa ${historicalBookedRate} -> ${newRate} ${currentFx.currency})`,
+        description: `Ajuste NIC 21 Revaluación Cambiaria (Tasa ${historicalBookedRate} -> ${newRate} ${currentFx.currency})`,
         lines: [
-          { account_code: '1.1.02.01', account_name: 'Clientes Nacionales (AR)', debit: diffAmount, credit: 0 },
-          { account_code: '4.2.01', account_name: 'Ingresos por Diferencial Cambiario / Otros Ingresos', debit: 0, credit: diffAmount },
+          {
+            account_code: '1.1.02.01',
+            account_name: 'Clientes Nacionales / Comerciales por Cobrar (AR)',
+            debit: diffUsd,
+            credit: 0,
+          },
+          {
+            account_code: '4.2.01',
+            account_name: 'Ingresos por Diferencial Cambiario (NIC 21) / Otros Ingresos',
+            debit: 0,
+            credit: diffUsd,
+          },
         ],
       });
     } else {
-      // Pérdida no realizada por diferencia en cambio
-      const absLoss = Math.abs(diffAmount);
+      const absLossUsd = Math.abs(diffUsd);
       entryResult = await createKernelJournalEntry({
         tenant_id: tenantId,
-        description: `Ajuste por Revaluación Cambiaria (Tasa ${historicalBookedRate} -> ${newRate} ${currentFx.currency})`,
+        description: `Ajuste NIC 21 Revaluación Cambiaria (Tasa ${historicalBookedRate} -> ${newRate} ${currentFx.currency})`,
         lines: [
-          { account_code: '5.2.02', account_name: 'Pérdida por Diferencia en Cambio', debit: absLoss, credit: 0 },
-          { account_code: '1.1.02.01', account_name: 'Clientes Nacionales (AR)', debit: 0, credit: absLoss },
+          {
+            account_code: '5.2.02',
+            account_name: 'Pérdida por Diferencia en Cambio (NIC 21)',
+            debit: absLossUsd,
+            credit: 0,
+          },
+          {
+            account_code: '1.1.02.01',
+            account_name: 'Clientes Nacionales / Comerciales por Cobrar (AR)',
+            debit: 0,
+            credit: absLossUsd,
+          },
         ],
       });
     }
@@ -72,9 +111,10 @@ export async function processFXRevaluation(
       result: {
         previousRate: historicalBookedRate,
         currentRate: newRate,
-        unrealizedGainLoss: diffAmount,
+        unrealizedGainLossUsd: diffUsd,
+        unrealizedGainLossVes: diffVesDecimal.toNumber(),
         adjustedLocalTotal: newLocal.toNumber(),
-        journalEntryId: entryResult.entryId,
+        journalEntryId: entryResult?.entryId,
       },
     };
   } catch (err: unknown) {

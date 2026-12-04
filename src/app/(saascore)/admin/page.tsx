@@ -134,9 +134,14 @@ export default function AdminTenantsPage() {
         }
       }
 
-      const targetEmail = email || 'admin@rendo.com';
+      if (!email) {
+        setLoadError('No se pudo validar tu sesión de Super Administrador.');
+        setIsLoading(false);
+        return;
+      }
+
       const activeActor = actor || {
-        email: targetEmail,
+        email,
         role: 'superadmin' as const,
         token: token,
       };
@@ -318,7 +323,12 @@ export default function AdminTenantsPage() {
         token = token || data.session?.access_token;
       } catch {}
     }
-    const activeActor = actor || { email: email || 'admin@rendo.com', role: 'superadmin' as const, token };
+    if (!email) {
+      toast({ variant: 'error', title: 'Sesión requerida', description: 'Inicia sesión nuevamente.' });
+      setIsSavingModules(false);
+      return;
+    }
+    const activeActor = actor || { email, role: 'superadmin' as const, token };
 
     const finalModules = tenantActiveModules;
 

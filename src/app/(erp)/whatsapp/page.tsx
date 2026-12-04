@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { MessageCircle, Send, CheckCircle2, XCircle, UserPlus, X } from 'lucide-react';
 import { useERPStore } from '@/store/useERPStore';
 import { useToast } from '@/components/core/ToastProvider';
@@ -129,24 +129,35 @@ function WhatsAppPageContent() {
     }
   }, [activeConvId, loadMessages]);
 
-  // Supabase Realtime WebSocket Subscription (Instant <100ms updates)
+  const activeConvIdRef = useRef(activeConvId);
+  const loadConversationsRef = useRef(loadConversations);
+  const loadMessagesRef = useRef(loadMessages);
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+    loadConversationsRef.current = loadConversations;
+    loadMessagesRef.current = loadMessages;
+  }, [activeConvId, loadConversations, loadMessages]);
+
+  // Supabase Realtime WebSocket Subscription estable por tenant
   useEffect(() => {
     if (!currentTenant?.id) return;
+    const tenantId = currentTenant.id;
 
     const channel = supabase
-      .channel(`realtime-wa-${currentTenant.id}`)
+      .channel(`realtime-wa-${tenantId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'whatsapp_messages',
-          filter: `tenant_id=eq.${currentTenant.id}`,
+          filter: `tenant_id=eq.${tenantId}`,
         },
         (payload) => {
           const newMsg = payload.new as any;
+          const currentActive = activeConvIdRef.current;
           if (payload.eventType === 'INSERT') {
-            if (activeConvId && newMsg.conversation_id === activeConvId) {
+            if (currentActive && newMsg.conversation_id === currentActive) {
               setMessages((prev) => {
                 const exists = prev.some((m) => m.id === newMsg.id);
                 if (exists) return prev;
@@ -161,12 +172,12 @@ function WhatsAppPageContent() {
                 return [...prev, newMsg];
               });
             }
-            loadConversations();
+            loadConversationsRef.current();
           } else if (payload.eventType === 'UPDATE') {
-            if (activeConvId && newMsg.conversation_id === activeConvId) {
+            if (currentActive && newMsg.conversation_id === currentActive) {
               setMessages((prev) => prev.map((m) => (m.id === newMsg.id ? newMsg : m)));
             }
-            loadConversations();
+            loadConversationsRef.current();
           }
         }
       )
@@ -176,30 +187,36 @@ function WhatsAppPageContent() {
           event: '*',
           schema: 'public',
           table: 'whatsapp_conversations',
-          filter: `tenant_id=eq.${currentTenant.id}`,
+          filter: `tenant_id=eq.${tenantId}`,
         },
         () => {
-          loadConversations();
+          loadConversationsRef.current();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('[WhatsApp Realtime] Estado de canal:', status);
+        }
+      });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentTenant?.id, activeConvId, loadConversations]);
+  }, [currentTenant?.id]);
 
-  // Fallback heartbeat polling (30s) in case WebSocket reconnects
+  // Fallback heartbeat polling (30s) solo cuando la pestaña está activa
   useEffect(() => {
-    if (!currentTenant) return;
+    if (!currentTenant?.id) return;
     const interval = setInterval(() => {
-      loadConversations();
-      if (activeConvId) {
-        loadMessages(activeConvId);
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      loadConversationsRef.current();
+      const currentActive = activeConvIdRef.current;
+      if (currentActive) {
+        loadMessagesRef.current(currentActive);
       }
     }, 30000);
     return () => clearInterval(interval);
-  }, [currentTenant, loadConversations, loadMessages, activeConvId]);
+  }, [currentTenant?.id]);
 
   // Handle Send Message inline with Optimistic update
   const handleSendMessage = async (text: string, openWa = false, isInternalNote = false) => {

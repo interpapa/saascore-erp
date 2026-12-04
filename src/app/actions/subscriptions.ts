@@ -14,6 +14,8 @@ import {
   CreateSubscriptionInput 
 } from '@/types/subscriptions';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
+import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import Decimal from 'decimal.js';
 
 function safeRevalidate(tenantId?: string) {
   try {
@@ -533,6 +535,69 @@ export async function recordSubscriptionPaymentAction(
       .eq('id', subscriptionId);
 
     if (updateErr) throw updateErr;
+
+    // Contabilizar ingreso por suscripción/membresía en 4.1.03
+    try {
+      const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
+      const amtUsd = new Decimal(Number(paymentRecord.amount_usd || 0)).toDecimalPlaces(2).toNumber();
+      if (contCheck.authorized && amtUsd > 0) {
+        const m = String(payment.paymentMethod || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+        let fundCode = '1.1.01.01';
+        let fundName = 'Caja Principal (Efectivo USD)';
+        if (['binance', 'binance_pay', 'usdt', 'crypto', 'cripto'].includes(m)) {
+          fundCode = '1.1.01.04';
+          fundName = 'Billeteras Digitales y Cripto (Binance / USDT)';
+        } else if (m.includes('zelle')) {
+          fundCode = '1.1.01.03';
+          fundName = 'Cuentas Bancarias y Digitales en Divisas (Zelle / USD)';
+        } else if (['card', 'tarjeta', 'transfer', 'transferencia', 'pago_movil', 'pagomovil', 'pos', 'bank', 'punto'].some((x) => m.includes(x))) {
+          fundCode = '1.1.01.02';
+          fundName = 'Bancos Nacionales (Pago Móvil / Transferencias / POS)';
+        }
+
+        const subLines = [
+          { account_code: fundCode, account_name: fundName, debit: amtUsd, credit: 0 },
+          {
+            account_code: '4.1.03',
+            account_name: 'Ingresos por Suscripciones, Planes y Membresías',
+            debit: 0,
+            credit: amtUsd,
+          },
+        ];
+
+        const kRes = await createKernelJournalEntry({
+          tenant_id: tenantId,
+          document_id: subscriptionId,
+          entry_date: paymentRecord.date,
+          description: `Cobro Suscripción ${meta.plan_name || subDoc.document_number || ''}`,
+          lines: subLines,
+        });
+        if (!kRes.success) {
+          await supabaseAdmin.from('documents').insert([
+            {
+              tenant_id: tenantId,
+              entity_id: subDoc.entity_id || null,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-SUB-${Date.now().toString().slice(-6)}`,
+              subtotal_amount: amtUsd,
+              tax_amount: 0,
+              total_amount: amtUsd,
+              metadata: {
+                actual_type: 'journal_entry',
+                source_document_id: subscriptionId,
+                payment_method: m || 'cash_usd',
+                notes: `Cobro Suscripción ${meta.plan_name || subDoc.document_number || ''}`,
+                journal_lines: subLines,
+                timestamp: new Date().toISOString(),
+              },
+            },
+          ]);
+        }
+      }
+    } catch {
+      // non-fatal
+    }
 
     await writeAuditLog({
       tenant_id: tenantId,

@@ -32,15 +32,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Validar acceso si viene actor
-    if (actor) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        return NextResponse.json(
-          { success: false, error: securityCheck.error || 'Acceso denegado.' },
-          { status: 403 }
-        );
-      }
+    if (!actor?.email) {
+      return NextResponse.json(
+        { success: false, error: 'Credenciales de sesión requeridas.' },
+        { status: 401 }
+      );
+    }
+
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return NextResponse.json(
+        { success: false, error: securityCheck.error || 'Acceso denegado.' },
+        { status: 403 }
+      );
     }
 
     if (isTemporaryId(id) || !isValidUUID(id)) {

@@ -107,9 +107,9 @@ export function DentalSillonExpress({
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [isSendingToCashier, setIsSendingToCashier] = useState(false);
 
-  // Auto-guardado en borrador (Draft Recovery & Session Guard)
+  // Auto-guardado en borrador aislado por empresa y paciente (Draft Recovery & Session Guard)
   const [draftRestored, setDraftRestored] = useState(false);
-  const draftKey = `rendo_dental_express_draft_${patient.id}`;
+  const draftKey = `rendo_dental_express_draft_${patient.tenant_id || 'tenant'}_${patient.id}`;
 
   // Restaurar borrador al montar o al cambiar de paciente
   useEffect(() => {

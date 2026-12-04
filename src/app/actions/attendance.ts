@@ -43,11 +43,12 @@ function isMissingTableError(error: any): boolean {
  */
 export async function getAttendanceLogsAction(tenantId: string, actor?: ActionActor) {
   try {
-    if (actor) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        return { success: false, error: securityCheck.error || 'Acceso denegado.', logs: [] };
-      }
+    if (!actor?.email) {
+      return { success: false, error: 'Se requiere actor autenticado.', logs: [] };
+    }
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.', logs: [] };
     }
 
     const moduleCheck = await assertModuleEnabled(tenantId, 'equipo');

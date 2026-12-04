@@ -68,7 +68,12 @@ export async function startImpersonationAction(
   actor: KernelActor
 ) {
   try {
-    if (actor.role !== 'superadmin' && actor.role !== 'owner') {
+    const security = await validateKernelAccess(actor, tenantId);
+    if (!security.authorized) {
+      return { success: false, error: security.error || 'Acceso denegado para impersonar.' };
+    }
+    const { isSuperAdminEmail } = await import('@/lib/core/tenantSecurity');
+    if (actor.role !== 'superadmin' && actor.role !== 'owner' && !isSuperAdminEmail(actor.email)) {
       return { success: false, error: 'Solo el propietario o superadministrador puede impersonar usuarios.' };
     }
 
@@ -86,11 +91,12 @@ export async function getTenantBranchesAction(
   actor?: ActionActor
 ): Promise<TenantBranchesResult> {
   try {
-    if (actor) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        return { success: false, error: securityCheck.error || 'Acceso denegado.', data: [] };
-      }
+    if (!actor?.email) {
+      return { success: false, error: 'Se requiere actor autenticado.', data: [] };
+    }
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.', data: [] };
     }
 
     if (!tenantId) return { success: true, data: [] };
@@ -104,7 +110,7 @@ export async function getTenantBranchesAction(
       .from('entities')
       .select('*')
       .eq('type', 'branch')
-      .or(`tenant_id.eq.${tenantId},tenant_id.is.null`)
+      .eq('tenant_id', tenantId)
       .is('deleted_at', null)
       .order('name', { ascending: true });
 
@@ -141,11 +147,12 @@ export async function getBranchPerformanceAction(
   actor?: ActionActor
 ): Promise<BranchPerformanceResult> {
   try {
-    if (actor) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        return { success: false, error: securityCheck.error || 'Acceso denegado.', data: [], globalMetrics: { totalRevenue: 0, activeBranches: 0, topBranchName: '' } };
-      }
+    if (!actor?.email) {
+      return { success: false, error: 'Se requiere actor autenticado.', data: [], globalMetrics: { totalRevenue: 0, activeBranches: 0, topBranchName: '' } };
+    }
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.', data: [], globalMetrics: { totalRevenue: 0, activeBranches: 0, topBranchName: '' } };
     }
 
     const moduleCheck = await assertModuleEnabled(tenantId, 'franquicias');

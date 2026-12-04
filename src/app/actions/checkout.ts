@@ -13,6 +13,7 @@ import { checkRateLimit } from '@/lib/core/rateLimiter';
 import { getExchangeRate, convertUSDToLocal } from '@/lib/core/currencyEngine';
 import { ActionActor } from './entities';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
+import { measureTelemetry } from '@/lib/core/performanceTelemetry';
 import Decimal from 'decimal.js';
 import {
   formatFiscalTimestampWithSeconds,
@@ -246,8 +247,10 @@ export async function processSecureCheckout(
       documentLines.push({
         item_id: realItem ? realItem.id : null,
         description: itemName,
+        type: realItem?.type || cartItem.type || 'product',
         quantity: cartItem.quantity,
         unit_price: unitPrice,
+        unit_cost: realItem ? Number(realItem.cost || 0) : 0,
         tax_amount: 0,
         original_base_price: realItem ? Number(realItem.base_price) : unitPrice,
         price_overridden: realItem ? Math.abs(Number(realItem.base_price) - unitPrice) > 0.001 : false
@@ -255,11 +258,46 @@ export async function processSecureCheckout(
     }
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    // CAPA 6: Motor Bimoneda e Impuestos Localizados
+    // CAPA 6: Motor Bimoneda e Impuestos Localizados del Tenant
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     let taxResult;
     if (chargeTaxes) {
-      taxResult = calculateTaxes(subtotalDecimal.toNumber(), localizationCode, paymentMethod);
+      let effectiveTaxConfig: any = localizationCode;
+      try {
+        const { data: tenantTaxRow } = await supabaseAdmin
+          .from('tenants')
+          .select('metadata')
+          .eq('id', tenantId)
+          .maybeSingle();
+        const tm = (tenantTaxRow?.metadata as any) || {};
+        if (tm.tax_config) {
+          effectiveTaxConfig = tm.tax_config;
+        } else if (tm.fiscal_settings) {
+          const fs = tm.fiscal_settings;
+          const rawRate = typeof fs.tax_rate === 'number' ? fs.tax_rate : 16;
+          const igtfRate = typeof fs.igtf_rate === 'number' ? fs.igtf_rate : 3;
+          effectiveTaxConfig = {
+            defaultTaxName: 'IVA',
+            defaultTaxRate: rawRate > 1 ? rawRate / 100 : rawRate,
+            enableSurcharges: Boolean(fs.enable_igtf),
+            surcharges: fs.enable_igtf
+              ? [
+                  {
+                    name: `IGTF (${igtfRate}%)`,
+                    rate: igtfRate > 1 ? igtfRate / 100 : igtfRate,
+                    appliesTo: 'total_with_vat',
+                    paymentMethods: ['cash_usd', 'cash', 'zelle', 'binance', 'binance_pay', 'usdt', 'crypto'],
+                    enabled: true,
+                  },
+                ]
+              : [],
+            localizationCode,
+          };
+        }
+      } catch {
+        // Fallback a localizationCode
+      }
+      taxResult = calculateTaxes(subtotalDecimal.toNumber(), effectiveTaxConfig, paymentMethod);
     } else {
       taxResult = {
         subtotal: subtotalDecimal.toNumber(),
@@ -337,7 +375,7 @@ export async function processSecureCheckout(
         controlNumber,
         issueTimestamp,
         tenantId.slice(0, 8),
-        customerSnapshot?.tax_id || 'V-GENERICO',
+        customerSnapshot?.snapshot_tax_id || 'V-GENERICO',
         totalLocal.toFixed(2),
         (taxResult.taxAmount * exchangeData.rate).toFixed(2),
         exchangeData.rate.toFixed(4),
@@ -346,7 +384,7 @@ export async function processSecureCheckout(
       const digitalHashSha256 = generateFiscalHashSha256(canonicalData);
       const qrPayload = buildFiscalQRPayload({
         sellerTaxId: 'J-RENDO',
-        buyerTaxId: customerSnapshot?.tax_id || 'V-GENERICO',
+        buyerTaxId: customerSnapshot?.snapshot_tax_id || 'V-GENERICO',
         documentNumber: docNumber,
         controlNumber,
         issueTimestamp,
@@ -608,11 +646,13 @@ export async function processSecureCheckout(
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     const contabilidadCheck = await assertModuleEnabled(tenantId, 'contabilidad');
     if (contabilidadCheck.authorized) {
-      try {
-        await generateJournalEntryForInvoice(newDoc as any, tenantId);
-      } catch (journalError) {
-        console.warn('Factura guardada pero falló asiento contable:', journalError);
-      }
+      await measureTelemetry('checkout.accountingEntry', tenantId, async () => {
+        try {
+          await generateJournalEntryForInvoice(newDoc as any, tenantId);
+        } catch (journalError) {
+          console.warn('Factura guardada pero falló asiento contable:', journalError);
+        }
+      }, { actorEmail: actor.email });
     }
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

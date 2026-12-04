@@ -7,6 +7,7 @@ import { useToast } from '@/components/core/ToastProvider';
 import { useTenantResolver } from '@/hooks/useTenantResolver';
 import { useERPStore } from '@/store/useERPStore';
 import { bulkImportItemsAction, BulkImportItem } from '@/app/actions/bulkImport';
+import { ActionActor } from '@/app/actions/entities';
 
 interface CSVImportModalProps {
   isOpen: boolean;
@@ -26,10 +27,13 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
   const activeTenant = useTenantResolver();
   const { session } = useERPStore();
 
-  const actor = {
-    email: session?.userEmail || 'admin@Rendo.com',
-    role: session?.role || ('owner' as const),
-  };
+  const actor: ActionActor | null = session?.userEmail
+    ? {
+        email: session.userEmail,
+        role: session.role || ('owner' as const),
+        token: session.token,
+      }
+    : null;
 
   if (!isOpen) return null;
 
@@ -176,7 +180,10 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
   };
 
   const handleImport = async () => {
-    if (!activeTenant) return;
+    if (!activeTenant || !actor) {
+      toast({ title: 'Sesión requerida', description: 'Inicia sesión para importar.', variant: 'error' });
+      return;
+    }
     if (parsedItems.length === 0) return;
 
     setIsLoading(true);

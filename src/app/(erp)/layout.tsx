@@ -60,25 +60,12 @@ export default function ERPLayout({
   const isSuper = session?.role === 'superadmin' && isSuperAdminEmail(session?.userEmail);
   const isOwner = session?.role === 'owner';
 
-  // Blindaje Anti-Fuga: si un cliente común tiene datos residuales de impersonación o tenant ajeno, purgar de inmediato
+  // Blindaje Anti-Fuga: si un usuario no superadmin tiene estado residual de impersonación, purgar de inmediato
   useEffect(() => {
-    if (!isSuper) {
-      if (impersonatedTenant) {
-        stopImpersonation();
-      }
-      const isStaleTemplate = currentTenant?.id === '45b6404f-3469-4c42-99c1-85416a411f4f' || currentTenant?.id === '31ec279c-4216-48e1-905c-fbf4ea398e04';
-      const cleanEmail = session?.userEmail?.trim().toLowerCase();
-      const isDjumboWrongTenant = cleanEmail === 'valerasilvamariajose@gmail.com' && currentTenant?.id && currentTenant.id !== 'af6f32b9-2313-42e1-bdc5-e16e643a0cda';
-
-      if (isStaleTemplate || isDjumboWrongTenant) {
-        console.warn('[ERPLayout] Purgando tenant inconsistente para usuario regular:', currentTenant?.id);
-        setCurrentTenant(null);
-        if (session) {
-          setSession({ ...session, tenantId: null as any, role: 'owner' });
-        }
-      }
+    if (!isSuper && impersonatedTenant) {
+      stopImpersonation();
     }
-  }, [isSuper, impersonatedTenant, stopImpersonation, currentTenant?.id, session, setCurrentTenant, setSession]);
+  }, [isSuper, impersonatedTenant, stopImpersonation]);
 
   // 1. Módulos activos del tenant
   const tenantModules = (currentTenant?.active_modules && currentTenant.active_modules.length > 0) 
@@ -200,7 +187,7 @@ export default function ERPLayout({
               </div>
             </div>
           ) : (
-            <ErrorBoundary moduleName="este módulo">
+            <ErrorBoundary key={currentTenant?.id || 'no-tenant'} moduleName="este módulo">
               <Suspense 
                 fallback={
                   <div className="w-full max-w-6xl mx-auto px-6 py-12 flex justify-center items-center">

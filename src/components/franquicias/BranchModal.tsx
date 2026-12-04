@@ -22,14 +22,20 @@ export function BranchModal({ isOpen, onClose, onSuccess }: BranchModalProps) {
 
   if (!isOpen) return null;
 
-  const actor = {
-    email: session?.userEmail || 'admin@Rendo.com',
-    role: session?.role || ('owner' as const),
-  };
+  const actor = session?.userEmail
+    ? {
+        email: session.userEmail,
+        role: session.role || ('owner' as const),
+        token: session.token,
+      }
+    : null;
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!currentTenant) return;
+    if (!currentTenant || !actor) {
+      setError('Sesión requerida para crear sucursal.');
+      return;
+    }
 
     setIsLoading(true);
     setError(null);

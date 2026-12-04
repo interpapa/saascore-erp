@@ -167,10 +167,13 @@ export async function processPayroll(
         // Fallback silencioso en caso de bloqueo
       }
 
-      // Generar asiento contable SOLO si Contabilidad está activa
+      // Generar asiento contable completo (bruto, retenciones 2.1.03.02 y neto a caja)
       if (contabilidadCheck.authorized) {
         try {
-          await generateJournalEntryForPayroll(payrollDoc as any, tenantId);
+          await generateJournalEntryForPayroll(payrollDoc as any, tenantId, {
+            grossAmount: Math.round((basePeriodPay + bonus) * 100) / 100,
+            deductionsTotal: ded,
+          });
           payrollResults.push({ employee: emp.name, amount: netPay, status: 'success' });
         } catch (_err) {
           payrollResults.push({ employee: emp.name, amount: netPay, status: 'accounting_error' });

@@ -12,6 +12,9 @@ import {
   SimulateStockResult 
 } from '@/types/production';
 import { convertUoM } from '@/lib/core/inventory/uomEngine';
+import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
+import Decimal from 'decimal.js';
 
 function safeRevalidate(tenantId?: string) {
   try {
@@ -696,6 +699,57 @@ export async function executeProductionOrderAction(
       .single();
 
     if (orderErr) throw orderErr;
+
+    // 5.5 Asiento contable MRP NIC 2 (Producto Terminado 1.1.03.05 vs Materia Prima 1.1.03.02 / Costos Indirectos 5.1.03)
+    try {
+      const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
+      const costDec = new Decimal(Number(totalProductionCost || 0)).toDecimalPlaces(2);
+      if (contCheck.authorized && costDec.greaterThan(0)) {
+        const mrpLines = [
+          {
+            account_code: '1.1.03.05',
+            account_name: 'Productos Terminados (MRP)',
+            debit: costDec.toNumber(),
+            credit: 0,
+          },
+          {
+            account_code: '1.1.03.02',
+            account_name: 'Inventario de Materias Primas e Insumos',
+            debit: 0,
+            credit: costDec.toNumber(),
+          },
+        ];
+        const kRes = await createKernelJournalEntry({
+          tenant_id: tenantId,
+          document_id: orderDoc.id,
+          entry_date: producedAt,
+          description: `Orden Producción MRP ${orderNumber}: ${recipe.finished_product_name}`,
+          lines: mrpLines,
+        });
+        if (!kRes.success) {
+          await supabaseAdmin.from('documents').insert([
+            {
+              tenant_id: tenantId,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-MRP-${Date.now().toString().slice(-6)}`,
+              subtotal_amount: costDec.toNumber(),
+              tax_amount: 0,
+              total_amount: costDec.toNumber(),
+              metadata: {
+                actual_type: 'journal_entry',
+                source_document_id: orderDoc.id,
+                notes: `Orden Producción MRP ${orderNumber}: ${recipe.finished_product_name}`,
+                journal_lines: mrpLines,
+                timestamp: new Date().toISOString(),
+              },
+            },
+          ]);
+        }
+      }
+    } catch {
+      // non-fatal
+    }
 
     // 6. Auditar la fabricación
     await writeAuditLog({

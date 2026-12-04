@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClientModal } from '@/components/clients/ClientModal';
 import { ClientDrawer } from '@/components/clients/ClientDrawer';
 import { getEntitiesAction, createEntityAction, updateEntityAction, deleteEntityAction } from '@/app/actions/entities';
@@ -170,39 +170,55 @@ export default function ClientesPage() {
     fetchClients();
   }, [fetchClients]);
 
-  // Sincronización en tiempo real de clientes/deuda (Supabase Realtime + BroadcastChannel + Visibility)
+  const fetchClientsRef = useRef(fetchClients);
+  const lastRealtimeRefreshRef = useRef(0);
+  useEffect(() => {
+    fetchClientsRef.current = fetchClients;
+  }, [fetchClients]);
+
+  // Sincronización en tiempo real estable por tenant con throttle anti-ráfaga
   useEffect(() => {
     if (!currentTenant?.id) return;
+    const tenantId = currentTenant.id;
+
+    const throttledRefresh = () => {
+      const now = Date.now();
+      if (now - lastRealtimeRefreshRef.current < 1200) return;
+      lastRealtimeRefreshRef.current = now;
+      fetchClientsRef.current();
+    };
 
     const channel = supabase
-      .channel(`realtime-entities-${currentTenant.id}`)
+      .channel(`realtime-entities-${tenantId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'entities',
-          filter: `tenant_id=eq.${currentTenant.id}`,
+          filter: `tenant_id=eq.${tenantId}`,
         },
-        () => {
-          fetchClients();
-        }
+        throttledRefresh
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('[Clientes Realtime] Estado de canal:', status);
+        }
+      });
 
     let bc: BroadcastChannel | null = null;
     try {
       bc = new BroadcastChannel('rendo_entities_sync');
       bc.onmessage = (event) => {
-        if (event.data?.tenantId === currentTenant.id) {
-          fetchClients();
+        if (event.data?.tenantId === tenantId) {
+          throttledRefresh();
         }
       };
     } catch {}
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        fetchClients();
+        throttledRefresh();
       }
     };
     window.addEventListener('visibilitychange', handleVisibility);
@@ -212,7 +228,7 @@ export default function ClientesPage() {
       if (bc) bc.close();
       window.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [currentTenant?.id, fetchClients]);
+  }, [currentTenant?.id]);
 
   // Mantener selectedClient sincronizado cuando clients se refresca (ej. tras abonos/cargos de deuda)
   useEffect(() => {

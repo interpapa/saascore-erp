@@ -33,19 +33,21 @@ function isMissingTableError(error: any): boolean {
  */
 export async function getEntityLogsAction(entityId: string, tenantId: string, actor?: ActionActor) {
   try {
-    if (actor) {
-      const securityCheck = await validateUserTenantAccess(actor, tenantId);
-      if (!securityCheck.authorized) {
-        return { success: false, error: securityCheck.error || 'Acceso denegado.', logs: [] };
-      }
+    if (!actor?.email) {
+      return { success: false, error: 'Se requiere actor autenticado.', logs: [] };
+    }
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.', logs: [] };
     }
 
     const db = supabaseAdmin;
 
-    // 1. Intentar leer de la tabla física 'entity_logs'
+    // 1. Intentar leer de la tabla física 'entity_logs' aislado estrictamente por tenant_id
     const { data, error } = await db
       .from('entity_logs')
       .select('*')
+      .eq('tenant_id', tenantId)
       .eq('entity_id', entityId)
       .order('created_at', { ascending: false });
 

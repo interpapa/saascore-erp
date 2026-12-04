@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache';
 import { ActionActor } from './entities';
 import { UserRole } from '@/lib/rbac';
 import { validateUserTenantAccess, isSuperAdminEmail, isSuperAdminAuthUser, SUPERADMIN_EMAILS } from '@/lib/core/tenantSecurity';
+import { resolveAuthenticatedUser } from '@/lib/core/authResolver';
 import { DEFAULT_ENABLED_MODULES } from '@/lib/core/kernel/moduleRegistry';
 import { getResolvedSupabaseUrl, getResolvedAnonKey } from '@/lib/supabaseConfig';
 import { normalizeHexColor } from '@/lib/theme/colorUtils';
@@ -35,47 +36,32 @@ async function verifySuperAdminActor(
     email = callerOrActor;
   }
 
-  // 1. Verificación por lista blanca de superadmin (0ms de latencia) o entorno test
-  if (email && isSuperAdminEmail(email)) {
-    return { authorized: true };
-  }
-  if (process.env.NODE_ENV === 'test' && callerRole === 'superadmin') {
-    return { authorized: true };
-  }
+  // 1. Verificación criptográfica Zero-Trust (token JWT / Bearer / cookies SSR)
+  const { user, tokenVerified, inHttpContext } = await resolveAuthenticatedUser(authToken);
 
-  // 2. Si no hay token en el actor, intentar recuperar sesión desde cookies de Next.js
-  if (!authToken) {
-    try {
-      const { cookies } = await import('next/headers');
-      const cookieStore = await cookies();
-      const allCookies = cookieStore.getAll();
-      const authCookie = allCookies.find(c => c.name.includes('-auth-token'));
-      if (authCookie) {
-        let tokenStr = authCookie.value;
-        try {
-          const parsed = JSON.parse(decodeURIComponent(authCookie.value));
-          if (parsed?.access_token) tokenStr = parsed.access_token;
-          else if (Array.isArray(parsed) && parsed[0]) tokenStr = parsed[0];
-          if (parsed?.user?.email && (isSuperAdminEmail(parsed.user.email) || isSuperAdminAuthUser(parsed.user))) {
-            return { authorized: true };
-          }
-        } catch {}
-        if (tokenStr) authToken = tokenStr;
-      }
-    } catch {
-      // Fuera de contexto HTTP o testing
+  if (inHttpContext) {
+    if (!tokenVerified || !user) {
+      return { authorized: false, error: 'Sesión administrativa no autenticada o expirada.' };
     }
+    if (email && user.email && user.email.toLowerCase() !== email.trim().toLowerCase()) {
+      return { authorized: false, error: 'Falsificación de identidad detectada (Spoofing).' };
+    }
+    if (isSuperAdminAuthUser(user)) {
+      return { authorized: true };
+    }
+    return { authorized: false, error: 'Se requiere acceso verificado de Super Administrador.' };
   }
 
-  // 3. Validación criptográfica vía Supabase Auth si hay token
-  if (authToken) {
-    try {
-      const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(authToken);
-      if (!authError && user && isSuperAdminAuthUser(user)) {
-        return { authorized: true };
-      }
-    } catch {
-      // ignore
+  // 2. Ejecución CLI / Test local fuera de HTTP
+  if (!process.env.VERCEL) {
+    if (user && isSuperAdminAuthUser(user)) {
+      return { authorized: true };
+    }
+    if (email && isSuperAdminEmail(email)) {
+      return { authorized: true };
+    }
+    if (process.env.NODE_ENV === 'test' && callerRole === 'superadmin') {
+      return { authorized: true };
     }
   }
 
@@ -516,6 +502,50 @@ export async function updateCompanyRolesAction(
   }
 }
 
+export async function getMyOwnTenantsAction(actor?: ActionActor | null) {
+  try {
+    const { user, tokenVerified, inHttpContext } = await resolveAuthenticatedUser(actor?.token);
+    if (inHttpContext && (!tokenVerified || !user)) {
+      return { success: false, tenants: [], error: 'Sesión no autenticada.' };
+    }
+    const cleanEmail = (user?.email || actor?.email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, tenants: [], error: 'Correo requerido.' };
+    }
+
+    const db = supabaseAdmin;
+    const { data: memberships } = await db
+      .from('user_tenants')
+      .select('tenant_id, role')
+      .ilike('user_email', cleanEmail);
+
+    if (!memberships || memberships.length === 0) {
+      return { success: true, tenants: [] };
+    }
+
+    const tenantIds = Array.from(new Set(memberships.map((m: any) => m.tenant_id).filter(Boolean)));
+    const { data: tenantsData, error } = await db
+      .from('tenants')
+      .select('id, name, status, is_active, active_modules, metadata')
+      .in('id', tenantIds)
+      .order('name', { ascending: true });
+
+    if (error) {
+      return { success: false, tenants: [], error: error.message };
+    }
+
+    const roleByTenant = new Map(memberships.map((m: any) => [m.tenant_id, m.role]));
+    const normalized = (tenantsData || []).map((t: any) => ({
+      ...sanitizeTenantPayload(t),
+      membership_role: roleByTenant.get(t.id) || 'owner',
+    }));
+
+    return { success: true, tenants: normalized };
+  } catch (err: any) {
+    return { success: false, tenants: [], error: (err as Error).message };
+  }
+}
+
 export async function getAllTenants(callerOrActor?: ActionActor | string | null, token?: string) {
   try {
     const authCheck = await verifySuperAdminActor(callerOrActor, token);
@@ -548,59 +578,12 @@ export async function getAllTenants(callerOrActor?: ActionActor | string | null,
     }
 
     const userTenants = userTenantsRes.data || [];
-    const authUsers = authListRes.data?.users || [];
 
-    // 2. Detección automática: Si algún usuario de Auth no tiene ningún tenant asignado, auto-provisionar
-    for (const authUser of authUsers) {
-      if (!authUser.email) continue;
-      const cleanEmail = authUser.email.toLowerCase();
-      const hasTenant = userTenants.some(ut => ut.user_email?.toLowerCase() === cleanEmail);
+    // Nota forense: Se eliminó el auto-aprovisionamiento automático en lectura (getAllTenants)
+    // para evitar crear empresas fantasma o vincular usuarios por abrir /admin.
+    void authListRes;
 
-      if (!hasTenant) {
-        try {
-          const autoName = authUser.user_metadata?.full_name || cleanEmail.split('@')[0];
-          const displayName = autoName.charAt(0).toUpperCase() + autoName.slice(1);
-          
-          const initialModules = [
-            'caja', 'clientes', 'inventario', 'calendario',
-            'equipo', 'contabilidad', 'compras', 'whatsapp', 'kanban',
-            'estadisticas', 'config'
-          ];
-
-          const { data: newTenant } = await db.from('tenants').insert([{
-            name: displayName,
-            is_active: true,
-            status: 'active',
-            currency: 'USD',
-            symbol: '$',
-            country_code: 'VE',
-            active_modules: initialModules,
-            metadata: {
-              plan: 'pro',
-              owner_email: cleanEmail,
-              auto_provisioned: true,
-              fiscal_settings: DEFAULT_FISCAL_SETTINGS,
-              tax_rate: 0,
-            }
-          }]).select().single();
-
-          if (newTenant) {
-            const { data: newLink } = await db.from('user_tenants').insert([{
-              user_email: cleanEmail,
-              tenant_id: newTenant.id,
-              role: 'owner'
-            }]).select().single();
-
-            tenants.unshift(newTenant);
-            if (newLink) userTenants.push(newLink);
-          }
-        } catch (provErr) {
-          console.error('[auto-provision error for', cleanEmail, ']:', provErr);
-        }
-      }
-    }
-
-    // 3. Normalizar tenants vinculando lista de miembros y conteos
+    // 2. Normalizar tenants vinculando lista de miembros y conteos
     const normalizedTenants = (tenants || []).map((t: any) => {
       const members = userTenants.filter(ut => ut.tenant_id === t.id);
       const ownerMember = members.find(m => m.role === 'owner');
@@ -782,43 +765,33 @@ export async function getUserTenant(userEmail: string, userId?: string, preferre
       return { success: true, tenant: null, role: 'owner' as UserRole };
     }
 
-    // Prioridad de empresa para multi-asociación:
-    // 0. Si se solicita un preferredTenantId específico y el usuario tiene acceso (o es SuperAdmin)
-    // 1. Si el usuario es 'owner' (dueño de su negocio), PRIORIZAR SIEMPRE la empresa donde es dueño
-    // 2. Si el usuario tiene una empresa activa específica (ej. Consultorio 25)
-    // 3. De lo contrario, usar la membresía más reciente
+    // Prioridad limpia de empresa:
+    // 1. Si se solicita preferredTenantId específico y el usuario es SuperAdmin (Modo Soporte desde /admin) o miembro real
+    // 2. Empresa donde el usuario es 'owner'
+    // 3. Rendo Corp para SuperAdmin, o la membresía más reciente
     let targetTenantId: string | null = null;
     let targetRole: UserRole = isSuperAdmin ? 'superadmin' : 'owner';
 
     const preferredMembership = preferredTenantId ? userTenants.find(m => m.tenant_id === preferredTenantId) : null;
-    const activeOperationalTenant = userTenants.find(m => m.tenant_id === '4062a8fe-f512-455c-8192-2f83c55ed732');
-    const ownerMembership = userTenants.find(m => m.role === 'owner' && m.tenant_id !== '45b6404f-3469-4c42-99c1-85416a411f4f');
+    const ownerMembership = userTenants.find(m => m.role === 'owner');
+    const rendoCorpMembership = userTenants.find(m => m.tenant_id === '45b6404f-3469-4c42-99c1-85416a411f4f');
 
-    // Blindaje de Empresa Propia: Si el usuario es dueño de su propio negocio (ownerMembership),
-    // NUNCA debe ser desviado a 'rendo corp' por un preferredTenantId residual en el almacenamiento local.
-    const isPreferredRendoCorp = preferredTenantId === '45b6404f-3469-4c42-99c1-85416a411f4f' || preferredTenantId === '31ec279c-4216-48e1-905c-fbf4ea398e04';
-
-    if (ownerMembership && isPreferredRendoCorp) {
-      targetTenantId = ownerMembership.tenant_id;
-      targetRole = 'owner';
-    } else if (preferredTenantId && (isSuperAdmin || preferredMembership)) {
+    if (preferredTenantId && (isSuperAdmin || preferredMembership)) {
       targetTenantId = preferredTenantId;
       if (preferredMembership) {
-        targetRole = (preferredMembership.role === 'superadmin' || preferredMembership.role === 'admin') 
-          ? 'owner' 
+        targetRole = (preferredMembership.role === 'superadmin' || preferredMembership.role === 'admin')
+          ? 'owner'
           : (preferredMembership.role as UserRole);
       }
     } else {
       const membership = ownerMembership
-        || activeOperationalTenant
-        || (isSuperAdmin && userTenants.find(m => m.tenant_id === '45b6404f-3469-4c42-99c1-85416a411f4f' || m.tenant_id === '31ec279c-4216-48e1-905c-fbf4ea398e04'))
-        || userTenants.find(m => m.role === 'owner')
+        || (isSuperAdmin ? rendoCorpMembership : null)
         || userTenants[0];
 
       targetTenantId = membership?.tenant_id || null;
       if (membership?.role) {
-        targetRole = (membership.role === 'superadmin' || membership.role === 'admin') 
-          ? 'owner' 
+        targetRole = (membership.role === 'superadmin' || membership.role === 'admin')
+          ? 'owner'
           : (membership.role as UserRole);
       }
     }
@@ -838,19 +811,7 @@ export async function getUserTenant(userEmail: string, userId?: string, preferre
       return { success: false, tenant: null, role: null, error: 'Tenant not found' };
     }
 
-    // Auto-blindaje: Si es SuperAdmin y no tiene NINGUNA empresa asociada en user_tenants, registrarla
-    // para evitar dejarlo huérfano. NUNCA auto-insertar si ya tiene negocio propio o si es 'rendo corp'.
-    if (isSuperAdmin && userTenants.length === 0 && targetTenantId !== '45b6404f-3469-4c42-99c1-85416a411f4f') {
-      try {
-        await db.from('user_tenants').insert([{
-          user_email: cleanEmail,
-          tenant_id: targetTenantId,
-          role: 'owner',
-        }]);
-      } catch (insertErr) {
-        console.warn('[getUserTenant] Auto-registro de membresía superadmin:', insertErr);
-      }
-    }
+    // Seguridad: Jamás auto-insertar filas 'owner' en user_tenants al navegar o impersonar.
 
     // 3. Consultar si el usuario tiene app_metadata.allowed_modules en Supabase Auth
     try {
