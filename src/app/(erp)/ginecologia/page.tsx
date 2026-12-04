@@ -488,7 +488,6 @@ export default function GinecologiaPage() {
             });
           }
         });
-        setDoctorServices(employeeServices);
       }
 
       const rawItems = itemsRes.status === 'fulfilled' && itemsRes.value.success && itemsRes.value.items ? itemsRes.value.items : [];
