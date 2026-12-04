@@ -1152,6 +1152,20 @@ function CajaPageContent() {
           });
         }
 
+        // Refrescar lista de clientes en memoria y notificar a /clientes y /calendario si hubo crédito o abono de deuda
+        if (isCRMEnabled && customerId && customerId !== 'walk-in') {
+          getEntitiesAction(currentTenant.id, 'customer', 250, effectiveActor).then((cRes) => {
+            if (cRes.success && Array.isArray(cRes.entities)) {
+              setCustomers(cRes.entities);
+            }
+          }).catch(() => {});
+          try {
+            const bc = new BroadcastChannel('rendo_entities_sync');
+            bc.postMessage({ type: 'UPDATED', tenantId: currentTenant.id });
+            bc.close();
+          } catch {}
+        }
+
         // Liquidar orden dental vinculada si existía
         if (linkedDentalDocId) {
           updateDocumentStatusAction(linkedDentalDocId, 'invoiced', currentTenant.id, effectiveActor).catch(console.error);

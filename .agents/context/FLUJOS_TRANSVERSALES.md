@@ -39,12 +39,11 @@ sequenceDiagram
 
 ---
 
-## 3. Flujo CRM & Saldos por Cobrar (Ventas a Crédito)
+## 3. Flujo CRM & Saldos por Cobrar (Ventas a Crédito y Citas Pendientes)
 
-1. En `/caja`, el cajero selecciona pago a Crédito.
-2. La factura se emite en estado pendiente.
-3. El saldo deudor se suma atómicamente a `entities.metadata.debt_balance`.
-4. En `/clientes`, el cliente muestra su semáforo de deuda y el botón para registrar abonos parciales, balanceando la cuenta `1.1.02.01 (Cuentas por Cobrar)`.
+1. En `/caja` (pago a Crédito) o en `/calendario` (`Dejar Pago Pendiente` sobre una cita con precio y cliente vinculado), el saldo deudor se suma de forma atómica e idempotente (`debt_synced_amount`) a `entities.metadata.total_debt`.
+2. Cuando la cita o deuda se cobra (`Marcar como Pagado` en `/calendario`, abono en `ClientDrawer`, o liquidación en `/caja`), `total_debt` se descuenta en tiempo real y se propaga vía Supabase Realtime + `BroadcastChannel('rendo_entities_sync')`.
+3. En `/clientes`, el cliente muestra su semáforo de deuda y el botón para registrar abonos parciales, balanceando la cuenta `1.1.02.01 (Cuentas por Cobrar)`.
 
 ---
 

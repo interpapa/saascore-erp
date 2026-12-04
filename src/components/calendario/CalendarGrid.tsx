@@ -95,6 +95,17 @@ export function getDoctorDisplayName(appt: Appointment): string | null {
   return null;
 }
 
+function getEffectiveApptDateStr(a: Appointment): string {
+  if (a.metadata?.is_block && a.metadata?.all_day) {
+    const bd = (a.metadata as any).block_date;
+    if (typeof bd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(bd)) return bd;
+    if (typeof a.start_time === 'string' && a.start_time.includes('T00:00:00')) {
+      return a.start_time.slice(0, 10);
+    }
+  }
+  return toLocalDateString(new Date(a.start_time));
+}
+
 export function CalendarGrid({
   viewMode,
   currentDate,
@@ -128,8 +139,7 @@ export function CalendarGrid({
     const targetStr = toLocalDateString(date);
     return appointments.filter((a) => {
       if (!a.start_time) return false;
-      const apptDateStr = toLocalDateString(new Date(a.start_time));
-      return apptDateStr === targetStr;
+      return getEffectiveApptDateStr(a) === targetStr;
     });
   };
 
@@ -233,8 +243,9 @@ export function CalendarGrid({
                {/* Columnas de Recursos */}
                <div className="flex flex-1">
                  {columns.map(col => {
-                    const colAppts = resourceDimension === 'courts'
+                    const colAppts = effectiveDimension === 'courts'
                       ? dayAppts.filter(a => {
+                          if (!a.employee_id && a.metadata?.is_block) return true;
                           const loc = String(a.location || a.metadata?.court_name || a.metadata?.court_id || '').toLowerCase();
                           return loc.includes(col.name.toLowerCase()) || loc === col.id.toLowerCase() || (columns.length > 0 && !loc && col.id === columns[0].id);
                         })
@@ -289,14 +300,23 @@ export function CalendarGrid({
 
                            const visual = getAppointmentVisualStatus(appt.status, appt.metadata);
                            const apptColor = (appt.metadata?.color as string) || (employees.find(e => e.id === appt.employee_id)?.metadata?.color as string) || visual.color || '#6366f1';
-                           const cardBorderColor = isBlock ? '#f43f5e' : (visual.isPendingPayment ? '#f59e0b' : (visual.isPaid ? '#10b981' : apptColor));
+                           const isCompanyBlock = isBlock && (!appt.employee_id || appt.metadata?.scope === 'all');
+                           const cardBorderColor = isBlock
+                             ? (isCompanyBlock ? '#e11d48' : '#d97706')
+                             : (visual.isPendingPayment ? '#f59e0b' : (visual.isPaid ? '#10b981' : apptColor));
 
                            return (
                              <div 
                                key={appt.id}
                                draggable={false}
                                onClick={(e) => { e.stopPropagation(); onSelectAppointment(appt); }}
-                               className={`absolute left-1 right-1 rounded-xl p-2.5 shadow-sm border border-l-4 overflow-hidden flex flex-col gap-0.5 cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] z-10 select-none touch-manipulation ${visual.bg}`}
+                               className={`absolute left-1 right-1 rounded-xl p-2.5 shadow-sm border border-l-4 overflow-hidden flex flex-col gap-0.5 cursor-pointer hover:shadow-md transition-all hover:scale-[1.01] z-10 select-none touch-manipulation ${
+                                 isBlock
+                                   ? (isCompanyBlock
+                                       ? 'bg-rose-50/95 dark:bg-rose-950/70 text-rose-900 dark:text-rose-100 border-rose-300 dark:border-rose-800'
+                                       : 'bg-amber-50/95 dark:bg-amber-950/70 text-amber-900 dark:text-amber-100 border-amber-300 dark:border-amber-800')
+                                   : visual.bg
+                               }`}
                                style={{ 
                                  top: `${topPx}px`, 
                                  height: `${heightPx}px`, 
@@ -311,6 +331,15 @@ export function CalendarGrid({
                                    {getPatientDisplayName(appt)}
                                  </span>
                                  <div className="flex items-center gap-1 shrink-0">
+                                   {isBlock && (
+                                     <span className={`text-[8px] font-black uppercase px-1.5 py-0.2 rounded ${
+                                       isCompanyBlock
+                                         ? 'bg-rose-600 text-white'
+                                         : 'bg-amber-600 text-white'
+                                     }`}>
+                                       {isCompanyBlock ? '🏢 Empresa' : '👤 Especialista'}
+                                     </span>
+                                   )}
                                    {isFixedClass && (
                                      <span className="text-[8px] font-black uppercase px-1 py-0.2 rounded bg-emerald-500/25 text-emerald-900 dark:text-emerald-200">
                                        Fija
@@ -342,14 +371,14 @@ export function CalendarGrid({
                                    )}
                                    {attendeesCount > 0 && (
                                      <span className="text-purple-600 dark:text-purple-300 font-bold truncate">
-                                       👥 {attendeesCount} alumno{attendeesCount > 1 ? 's' : ''}
+                                       👥 {attendeesCount}{appt.metadata?.max_capacity ? ` / ${appt.metadata.max_capacity}` : ''} participantes
                                      </span>
                                    )}
                                  </div>
                                )}
                                <div className="mt-auto flex items-center justify-between pt-1">
                                   <span className="text-[10px] font-bold opacity-75">
-                                    {isAllDay ? 'Jornada Completa' : formatTime(appt.start_time)}
+                                    {isAllDay ? (isCompanyBlock ? 'Todo el día · Cierre General' : 'Todo el día · Bloqueado') : formatTime(appt.start_time)}
                                   </span>
                                   <div className={`w-2 h-2 rounded-full ${visual.dot}`} />
                                </div>
@@ -579,6 +608,10 @@ export function CalendarGrid({
                     const dateStr = toLocalDateString(date);
                     const isToday = dateStr === todayStr;
                     const dayAppts = getAppointmentsForDate(date);
+                    const companyBlocks = dayAppts.filter(a => a.metadata?.is_block && (!a.employee_id || a.metadata?.scope === 'all'));
+                    const empBlocks = dayAppts.filter(a => a.metadata?.is_block && a.employee_id && a.metadata?.scope !== 'all');
+                    const hasCompanyFullBlock = companyBlocks.some(a => a.metadata?.all_day);
+                    const sortedDayAppts = [...companyBlocks, ...empBlocks, ...dayAppts.filter(a => !a.metadata?.is_block)];
 
                     return (
                       <div
@@ -590,25 +623,45 @@ export function CalendarGrid({
                             onSelectDateSlot(date);
                           }
                         }}
-                        title={dayAppts.length > 0 ? `Clic para ver la semana (${dayAppts.length} citas)` : 'Clic para ver la semana'}
+                        title={
+                          hasCompanyFullBlock
+                            ? `🔒 Día cerrado para toda la empresa (${companyBlocks[0]?.title || 'Bloqueo'})`
+                            : dayAppts.length > 0
+                              ? `Clic para ver el detalle (${dayAppts.length} registros)`
+                              : 'Clic para agendar'
+                        }
                         className={`group relative min-h-[60px] sm:min-h-[100px] rounded-xl sm:rounded-2xl border p-1 sm:p-2 flex flex-col transition-all cursor-pointer hover:shadow-md ${
-                          isToday
-                            ? 'border-primary/50 bg-primary/5 dark:bg-primary/10 shadow-sm'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-primary/40'
+                          hasCompanyFullBlock
+                            ? 'border-rose-400/80 dark:border-rose-700/80 bg-rose-50/90 dark:bg-rose-950/35 hover:border-rose-500'
+                            : isToday
+                              ? 'border-primary/50 bg-primary/5 dark:bg-primary/10 shadow-sm'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-primary/40'
                         }`}
                       >
                         <div className="flex justify-between items-center mb-1">
                           <span
                             className={`text-[11px] font-bold w-5 h-5 flex items-center justify-center rounded-full ${
-                              isToday
-                                ? 'bg-primary text-primary-foreground'
-                                : 'text-slate-600 dark:text-slate-300'
+                              hasCompanyFullBlock
+                                ? 'bg-rose-600 text-white'
+                                : isToday
+                                  ? 'bg-primary text-primary-foreground'
+                                  : 'text-slate-600 dark:text-slate-300'
                             }`}
                           >
                             {date.getDate()}
                           </span>
 
                           <div className="flex items-center gap-1">
+                            {hasCompanyFullBlock && (
+                              <span className="hidden sm:inline-flex text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                                Cerrado
+                              </span>
+                            )}
+                            {!hasCompanyFullBlock && empBlocks.length > 0 && (
+                              <span className="hidden sm:inline-flex text-[8px] font-black uppercase px-1 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                                🔒 {empBlocks.length}
+                              </span>
+                            )}
                             {dayAppts.length > 0 && (
                               <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">
                                 {dayAppts.length}
@@ -631,18 +684,28 @@ export function CalendarGrid({
                         <div className="flex flex-col flex-1 overflow-hidden">
                           {/* Desktop View: Text List */}
                           <div className="hidden sm:flex flex-col gap-0.5">
-                            {dayAppts.slice(0, 4).map((appt) => {
+                            {sortedDayAppts.slice(0, 4).map((appt) => {
                               const visual = getAppointmentVisualStatus(appt.status, appt.metadata);
+                              const isBlock = Boolean(appt.metadata?.is_block);
+                              const isCompanyBlock = isBlock && (!appt.employee_id || appt.metadata?.scope === 'all');
+                              const isAllDay = Boolean(appt.metadata?.all_day);
                               const apptColor =
                                 (appt.metadata?.color as string) ||
                                 (employees.find((e) => e.id === appt.employee_id)?.metadata?.color as string) ||
                                 visual.color ||
                                 '#6366f1';
-                              const cardBorderColor = visual.isPendingPayment
-                                ? '#f59e0b'
-                                : visual.isPaid
-                                ? '#10b981'
-                                : apptColor;
+                              const cardBorderColor = isBlock
+                                ? (isCompanyBlock ? '#e11d48' : '#d97706')
+                                : (visual.isPendingPayment
+                                  ? '#f59e0b'
+                                  : visual.isPaid
+                                  ? '#10b981'
+                                  : apptColor);
+                              const blockPrefix = isBlock
+                                ? (isCompanyBlock ? '🏢 ' : `👤 ${appt.employee_name?.split(' ')[0] || 'Espec.'}: `)
+                                : '';
+                              const timeLabel = isBlock && isAllDay ? 'Todo el día' : formatTime(appt.start_time);
+                              const cleanTitle = isBlock ? appt.title : getPatientDisplayName(appt);
                               return (
                                 <div
                                   key={appt.id}
@@ -650,33 +713,51 @@ export function CalendarGrid({
                                     e.stopPropagation();
                                     onSelectAppointment(appt);
                                   }}
-                                  className={`text-[9px] font-bold p-1 rounded-md border-l-4 truncate ${visual.bg}`}
+                                  className={`text-[9px] font-bold p-1 rounded-md border-l-4 truncate ${
+                                    isBlock
+                                      ? (isCompanyBlock
+                                          ? 'bg-rose-600/15 text-rose-900 dark:text-rose-200'
+                                          : 'bg-amber-500/15 text-amber-900 dark:text-amber-200')
+                                      : visual.bg
+                                  }`}
                                   style={{ borderLeftColor: cardBorderColor }}
                                 >
-                                  {appt.metadata?.is_block ? '🔒 ' : ''}
+                                  {isBlock ? '🔒 ' : ''}
                                   {visual.isPendingPayment ? '🟡 ' : ''}
-                                  {formatTime(appt.start_time)} {getPatientDisplayName(appt)}
+                                  {blockPrefix}{timeLabel} · {cleanTitle}
                                 </div>
                               );
                             })}
-                            {dayAppts.length > 4 && (
+                            {sortedDayAppts.length > 4 && (
                               <div className="text-[9px] font-bold text-slate-400 pl-1">
-                                +{dayAppts.length - 4} más
+                                +{sortedDayAppts.length - 4} más
                               </div>
                             )}
                           </div>
 
-                          {/* Mobile View: Dots */}
-                          <div className="flex sm:hidden flex-wrap gap-0.5 justify-center mt-1">
-                            {dayAppts.slice(0, 5).map((appt) => {
-                              const visual = getAppointmentVisualStatus(appt.status, appt.metadata);
-                              return <div key={appt.id} className={`w-1.5 h-1.5 rounded-full ${visual.dot}`} />;
-                            })}
-                            {dayAppts.length > 5 && (
-                              <span className="text-[8px] font-black text-slate-400 leading-none inline-flex items-center">
-                                +
+                          {/* Mobile View: Indicador visible de cierre + Dots */}
+                          <div className="flex sm:hidden flex-col items-center gap-0.5 mt-0.5">
+                            {hasCompanyFullBlock && (
+                              <span className="text-[7px] font-black uppercase tracking-tight px-1 rounded bg-rose-600 text-white leading-tight truncate max-w-full">
+                                🔒 Cerrado
                               </span>
                             )}
+                            {!hasCompanyFullBlock && empBlocks.length > 0 && (
+                              <span className="text-[7px] font-black uppercase tracking-tight px-1 rounded bg-amber-500 text-white leading-tight truncate max-w-full">
+                                🔒 Bloq.
+                              </span>
+                            )}
+                            <div className="flex flex-wrap gap-0.5 justify-center">
+                              {sortedDayAppts.slice(0, 5).map((appt) => {
+                                const visual = getAppointmentVisualStatus(appt.status, appt.metadata);
+                                return <div key={appt.id} className={`w-1.5 h-1.5 rounded-full ${visual.dot}`} />;
+                              })}
+                              {sortedDayAppts.length > 5 && (
+                                <span className="text-[8px] font-black text-slate-400 leading-none inline-flex items-center">
+                                  +
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -803,8 +884,14 @@ export function CalendarGrid({
                               {getPatientDisplayName(appt)}
                             </span>
                             {appt.metadata?.is_block ? (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                                Bloqueo / Mantenimiento
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                                (!appt.employee_id || appt.metadata?.scope === 'all')
+                                  ? 'bg-rose-600/15 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30'
+                              }`}>
+                                {(!appt.employee_id || appt.metadata?.scope === 'all')
+                                  ? '🏢 Cierre Toda la Empresa'
+                                  : `👤 Bloqueo ${appt.employee_name || 'Especialista'}`}
                               </span>
                             ) : (
                               <span
@@ -830,8 +917,9 @@ export function CalendarGrid({
                           <div className="mt-1 flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                             <span className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
                               <Clock size={13} className="text-primary" />
-                              {formatTime(appt.start_time)} -{' '}
-                              {appt.end_time ? formatTime(appt.end_time) : 'Fin estimado'}
+                              {appt.metadata?.is_block && appt.metadata?.all_day
+                                ? 'Todo el día'
+                                : `${formatTime(appt.start_time)} - ${appt.end_time ? formatTime(appt.end_time) : 'Fin estimado'}`}
                             </span>
                             {appt.service_name && (
                               <span>

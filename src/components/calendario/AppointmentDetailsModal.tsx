@@ -25,7 +25,8 @@ import {
   QrCode,
   Share2,
   Copy,
-  UserCheck
+  UserCheck,
+  Search
 } from 'lucide-react';
 import { Appointment, AppointmentStatus, Employee } from '@/types/calendario';
 import { Entity } from '@/lib/api/entities';
@@ -166,6 +167,7 @@ export function AppointmentDetailsModal({
     confirmBtnText: 'Liberar Turno',
   });
   const [selectedClientToAdd, setSelectedClientToAdd] = useState('');
+  const [attendeeSearch, setAttendeeSearch] = useState('');
   const [reassigningAttendeeId, setReassigningAttendeeId] = useState<string | null>(null);
   const [newClientForReassign, setNewClientForReassign] = useState<string>('');
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
@@ -197,16 +199,19 @@ export function AppointmentDetailsModal({
   const isCajaEnabled = isModuleActive(activeModules, 'caja');
 
   const sportsCourtsList = (currentTenant?.metadata as any)?.sports_courts;
+  const bookingCourtsEnabled = Boolean(
+    (currentTenant?.metadata as any)?.booking_settings?.enable_courts === true ||
+    (currentTenant?.metadata as any)?.features?.use_sports_courts === true
+  );
   const hasCourts = Boolean(
-    (Array.isArray(sportsCourtsList) && sportsCourtsList.length > 0) ||
-    (appointment?.metadata as any)?.court_name
+    bookingCourtsEnabled ||
+    (Array.isArray(sportsCourtsList) && sportsCourtsList.length > 0)
   );
   const isSportsAppt = Boolean(
     appointment?.title?.includes('🎾') ||
     (appointment as any)?.service_name?.toLowerCase().includes('padel') ||
     (appointment as any)?.service_name?.toLowerCase().includes('pádel') ||
-    (appointment as any)?.service_name?.toLowerCase().includes('tenis') ||
-    hasCourts
+    (appointment as any)?.service_name?.toLowerCase().includes('tenis')
   );
 
   React.useEffect(() => {
@@ -507,9 +512,10 @@ export function AppointmentDetailsModal({
       setIsUpdating(true);
       const res = await addAttendeeToAppointmentAction(appointment.id, { id: client.id, name: client.name }, currentTenant.id, effectiveActor);
       if (res.success && res.attendees) {
-        if (onUpdateMetadata) {
-          await onUpdateMetadata(appointment.id, { ...appointment.metadata, attendees: res.attendees });
-        }
+        onAppointmentUpdated?.({
+          ...appointment,
+          metadata: { ...appointment.metadata, attendees: res.attendees },
+        });
         setSelectedClientToAdd('');
       } else {
         toast({ variant: 'error', title: 'Error', description: res.error || 'No se pudo agregar participante.' });
@@ -527,9 +533,10 @@ export function AppointmentDetailsModal({
       setIsUpdating(true);
       const res = await removeAttendeeFromAppointmentAction(appointment.id, clientId, currentTenant.id, effectiveActor);
       if (res.success && res.attendees) {
-        if (onUpdateMetadata) {
-          await onUpdateMetadata(appointment.id, { ...appointment.metadata, attendees: res.attendees });
-        }
+        onAppointmentUpdated?.({
+          ...appointment,
+          metadata: { ...appointment.metadata, attendees: res.attendees },
+        });
       }
     } catch (err: any) {
       console.error(err);
@@ -863,10 +870,28 @@ export function AppointmentDetailsModal({
             {/* Paciente y Doctor */}
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-0.5">Paciente:</span>
-                <h4 className="text-xl font-black text-foreground">
-                  {appointment.client_name || (appointment.metadata as any)?.client_name || (appointment.title?.includes(' - ') ? appointment.title.split(' - ').pop()?.trim() : appointment.title) || 'Paciente'}
-                </h4>
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-0.5">Paciente / Cliente:</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-xl font-black text-foreground">
+                    {appointment.client_name || (appointment.metadata as any)?.client_name || (appointment.title?.includes(' - ') ? appointment.title.split(' - ').pop()?.trim() : appointment.title) || 'Cliente'}
+                  </h4>
+                  {(() => {
+                    const matchedClient = appointment.client_id ? clients.find(c => c.id === appointment.client_id) : undefined;
+                    const clientDebt = Number(
+                      matchedClient?.metadata?.total_debt ??
+                      matchedClient?.metadata?.outstanding_debt ??
+                      matchedClient?.metadata?.debt_balance ??
+                      matchedClient?.metadata?.current_debt ??
+                      0
+                    );
+                    if (clientDebt <= 0) return null;
+                    return (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200">
+                        Deuda en CRM: ${clientDebt.toFixed(2)}
+                      </span>
+                    );
+                  })()}
+                </div>
               </div>
               <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 px-3 py-1.5 rounded-xl">
                 <span className="text-[10px] font-black uppercase text-indigo-500 block">Doctor / Especialista:</span>
@@ -1097,7 +1122,7 @@ export function AppointmentDetailsModal({
               <div className="bg-fuchsia-50/50 dark:bg-fuchsia-900/10 border border-fuchsia-100 dark:border-fuchsia-800/30 p-4 rounded-2xl space-y-4">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-bold text-fuchsia-900 dark:text-fuchsia-300 flex items-center gap-2">
-                    <Users size={16} /> Alumnos Inscritos
+                    <Users size={16} /> {isSportsAppt ? 'Alumnos Inscritos' : 'Participantes Inscritos'}
                   </h4>
                   <div className="flex items-center gap-2">
                     <button
@@ -1117,12 +1142,18 @@ export function AppointmentDetailsModal({
                 <div className="space-y-2 max-h-[220px] overflow-y-auto pr-2">
                   {attendees.length === 0 ? (
                     <p className="text-xs text-slate-500 text-center py-4 bg-white/50 rounded-xl border border-dashed border-slate-300">
-                      No hay alumnos inscritos en esta clase.
+                      Aún no hay participantes inscritos en esta sesión.
                     </p>
                   ) : (
                     attendees.map(a => {
                       const clientData = clients.find(c => c.id === a.id);
-                      const debt = Number(clientData?.metadata?.debt_balance ?? clientData?.metadata?.current_debt ?? 0);
+                      const debt = Number(
+                        clientData?.metadata?.total_debt ??
+                        clientData?.metadata?.outstanding_debt ??
+                        clientData?.metadata?.debt_balance ??
+                        clientData?.metadata?.current_debt ??
+                        0
+                      );
                       const hasDebt = debt > 0;
                       return (
                         <div key={a.id} className="flex flex-col gap-1.5 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 shadow-sm">
@@ -1220,27 +1251,56 @@ export function AppointmentDetailsModal({
                   </div>
                 )}
 
-                {attendees.length < maxCapacity ? (
-                  <div className="flex items-center gap-2 pt-2 border-t border-fuchsia-200/50">
-                    <select
-                      value={selectedClientToAdd}
-                      onChange={(e) => setSelectedClientToAdd(e.target.value)}
-                      className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white dark:bg-slate-900 focus:outline-none focus:border-fuchsia-300"
-                    >
-                      <option value="">-- Seleccionar Alumno --</option>
-                      {clients.filter(c => !attendees.some(a => a.id === c.id)).map(c => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
-                    <button
-                      disabled={isUpdating || !selectedClientToAdd}
-                      onClick={handleAddAttendee}
-                      className="px-4 py-2 bg-fuchsia-600 hover:bg-fuchsia-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold transition-colors"
-                    >
-                      Añadir
-                    </button>
-                  </div>
-                ) : (
+                {attendees.length < maxCapacity ? (() => {
+                  const normAttendeeQ = attendeeSearch.trim().toLowerCase();
+                  const availableToJoin = clients.filter(c =>
+                    !attendees.some(a => a.id === c.id) &&
+                    (!normAttendeeQ ||
+                      (c.name || '').toLowerCase().includes(normAttendeeQ) ||
+                      (c.phone || '').toLowerCase().includes(normAttendeeQ) ||
+                      (c.tax_id || '').toLowerCase().includes(normAttendeeQ))
+                  );
+                  return (
+                    <div className="space-y-2 pt-2 border-t border-fuchsia-200/50">
+                      <div className="relative">
+                        <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          placeholder="Buscar participante por nombre o teléfono..."
+                          value={attendeeSearch}
+                          onChange={(e) => setAttendeeSearch(e.target.value)}
+                          className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white dark:bg-slate-900 focus:outline-none focus:border-fuchsia-300"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={selectedClientToAdd}
+                          onChange={(e) => setSelectedClientToAdd(e.target.value)}
+                          className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white dark:bg-slate-900 focus:outline-none focus:border-fuchsia-300"
+                        >
+                          <option value="">
+                            {availableToJoin.length === 0 ? '-- Sin coincidencias --' : `-- Seleccionar Participante (${availableToJoin.length}) --`}
+                          </option>
+                          {availableToJoin.map(c => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}{c.phone ? ` · ${c.phone}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          disabled={isUpdating || !selectedClientToAdd}
+                          onClick={async () => {
+                            await handleAddAttendee();
+                            setAttendeeSearch('');
+                          }}
+                          className="px-4 py-2 bg-fuchsia-600 hover:bg-fuchsia-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold transition-colors"
+                        >
+                          Añadir
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })() : (
                   <div className="pt-2 border-t border-fuchsia-200/50">
                     <p className="text-xs text-rose-500 font-bold text-center">
                       La clase ha alcanzado su capacidad máxima ({maxCapacity}).

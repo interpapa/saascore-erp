@@ -317,20 +317,33 @@ export async function processBookingAction(formData: unknown) {
         .is('deleted_at', null);
         
       if (employees && employees.length > 0) {
-        // Revisar si los empleados tienen cita activa en ese rango horario
+        // Revisar si los empleados tienen cita activa o existe un bloqueo general de empresa en ese rango horario
         const { data: busyApps } = await supabaseAdmin
           .from('appointments')
-          .select('id, employee_id, metadata')
+          .select('id, employee_id, title, metadata')
           .eq('tenant_id', cleanData.tenantId)
           .neq('status', 'cancelled')
           .neq('status', 'no_show')
           .lt('start_time', endDateTime.toISOString())
           .gt('end_time', startDateTime.toISOString());
-          
+
+        // Si existe un bloqueo general de toda la empresa (employee_id === null && metadata.is_block)
+        const companyWideBlock = (busyApps || []).find(
+          (a: any) => !a.employee_id && Boolean(a.metadata?.is_block)
+        );
+        if (companyWideBlock) {
+          addTrace('collision_check', 'Bloqueo general de empresa activo', 'error', companyWideBlock.title || 'Día/horario cerrado');
+          return await buildResponse(false, {
+            error: `Este día u horario se encuentra cerrado para toda la empresa (${companyWideBlock.title || 'Bloqueo de agenda'}). Por favor elige otro día u hora.`,
+            errorCode: 'COMPANY_BLOCKED'
+          }, cleanData, fullName);
+        }
+
         const busyIds = new Set(
           (busyApps || [])
             .filter(a => {
               const meta = a.metadata || {};
+              if (meta.is_block) return true;
               const isGroup = Boolean(meta.is_group_class || meta.is_fixed_class || (meta.max_capacity && Number(meta.max_capacity) > 1));
               if (isGroup) {
                 const maxCap = Number(meta.max_capacity) || 4;
@@ -340,6 +353,7 @@ export async function processBookingAction(formData: unknown) {
               return true;
             })
             .map(a => a.employee_id)
+            .filter(Boolean)
         );
         const availableEmployees = employees.filter(emp => 
           !busyIds.has(emp.id) && 
@@ -390,21 +404,32 @@ export async function processBookingAction(formData: unknown) {
       }
       addTrace('working_hours', 'Jornada laboral del especialista', 'ok', `Turno laboral verificado para ${requestedStaff?.name || finalBarberName}`);
 
-      // Prevención de colisión y Soporte de Clases Grupales Compartidas (Multi-Alumno)
+      // Prevención de colisión (incluye bloqueos generales de empresa) y Soporte de Sesiones Grupales
       const { data: overlapping } = await supabaseAdmin
         .from('appointments')
-        .select('id, title, metadata, client_id, start_time, end_time')
+        .select('id, title, metadata, client_id, employee_id, start_time, end_time')
         .eq('tenant_id', cleanData.tenantId)
-        .eq('employee_id', finalBarberId)
+        .or(`employee_id.eq.${finalBarberId},employee_id.is.null`)
         .neq('status', 'cancelled')
         .neq('status', 'no_show')
         .lt('start_time', endDateTime.toISOString())
-        .gt('end_time', startDateTime.toISOString())
-        .limit(1);
+        .gt('end_time', startDateTime.toISOString());
 
-      if (overlapping && overlapping.length > 0) {
-        const existingAppt = overlapping[0];
+      const activeBlockingAppt = (overlapping || []).find((a: any) =>
+        a.employee_id === finalBarberId || (!a.employee_id && Boolean(a.metadata?.is_block))
+      );
+
+      if (activeBlockingAppt) {
+        const existingAppt = activeBlockingAppt;
         const existingMeta = (existingAppt.metadata as Record<string, any>) || {};
+        if (existingMeta.is_block) {
+          addTrace('collision_check', 'Bloqueo de agenda activo', 'error', `${existingAppt.title || 'Bloqueo'} (${existingAppt.id})`);
+          return await buildResponse(false, {
+            error: `Este horario no está disponible (${existingAppt.title || 'Agenda bloqueada'}). Por favor selecciona otro día u hora.`,
+            errorCode: 'SLOT_BLOCKED'
+          }, cleanData, fullName);
+        }
+
         const isGroupClass = Boolean(
           existingMeta.is_group_class === true &&
           Number(existingMeta.max_capacity || 0) > 1
@@ -513,11 +538,12 @@ export async function processBookingAction(formData: unknown) {
       }
     }
 
-    // Detección estricta: solo es clase grupal si se solicita explícitamente con aforo > 1 o servicio de pádel/tenis grupal
+    // Detección estricta: clase grupal si el servicio/modal la solicita explícitamente o si es grupal deportivo
     const serviceNorm = (cleanData.serviceName || '').toLowerCase();
     const isSportsService = serviceNorm.includes('padel') || serviceNorm.includes('pádel') || serviceNorm.includes('tenis');
+    const requestedMaxCap = Number(cleanData.maxCapacity || (cleanData.isGroupClass ? 4 : 0));
     const isGroupClass = Boolean(
-      (cleanData.isGroupClass && Number(cleanData.maxCapacity || 0) > 1) ||
+      (cleanData.isGroupClass && requestedMaxCap > 1) ||
       (isSportsService && (serviceNorm.includes('grupal') || serviceNorm.includes('grupo')))
     );
     const maxCapacity = cleanData.maxCapacity || (isGroupClass ? 4 : 1);
@@ -712,7 +738,7 @@ export async function processBookingAction(formData: unknown) {
 
   } catch (error: any) {
     if (error instanceof z.ZodError) {
-      const firstMsg = error.issues?.[0]?.message || error.errors?.[0]?.message || 'Datos de reserva inválidos.';
+      const firstMsg = error.issues?.[0]?.message || (error as any).errors?.[0]?.message || 'Datos de reserva inválidos.';
       addTrace('zod_validation', 'Validación Zod fallida', 'error', firstMsg);
       return await buildResponse(false, { error: firstMsg, errorCode: 'ZOD_VALIDATION_ERROR' }, formData);
     }
@@ -771,6 +797,22 @@ export async function getBookedTimesAction(
 
     const bookedTimesSet = new Set<string>();
     const groupSlotsInfo: Record<string, { spotsTaken: number; maxCapacity: number; remainingSpots: number }> = {};
+    let isFullDayBlocked = false;
+    let blockReasonLabel = '';
+
+    // Helper para identificar la fecha YYYY-MM-DD real de un bloqueo de día completo (soporta formato nuevo con tzOffset/block_date y formato UTC legado)
+    const getAllDayBlockDate = (r: any): string | null => {
+      const meta = r?.metadata || {};
+      if (!meta.is_block || !meta.all_day) return null;
+      if (typeof meta.block_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.block_date)) {
+        return meta.block_date;
+      }
+      // Bloqueos creados anteriormente con `YYYY-MM-DDT00:00:00.000Z`
+      if (typeof r.start_time === 'string' && r.start_time.includes('T00:00:00')) {
+        return r.start_time.slice(0, 10);
+      }
+      return new Date(new Date(r.start_time).getTime() + offsetMs).toISOString().slice(0, 10);
+    };
 
     if (employeeId === 'any') {
       // Si es "Cualquiera", debemos contar cuántos empleados reservables activos hay en la empresa.
@@ -819,19 +861,34 @@ export async function getBookedTimesAction(
 
       // Mapeamos cada slot de tiempo al conteo de empleados ocupados
       const timeSlotOccupancy = new Map<string, Set<string>>();
+      const allDayBlockedEmployees = new Set<string>();
 
       (appointments || []).forEach((r: any) => {
+        const meta = r.metadata || {};
+        const allDayDate = getAllDayBlockDate(r);
+        if (allDayDate) {
+          if (allDayDate === date) {
+            if (!r.employee_id) {
+              isFullDayBlocked = true;
+              blockReasonLabel = r.metadata?.block_type || r.title || 'Día cerrado';
+              allStaffIds.forEach(id => allDayBlockedEmployees.add(id));
+            } else {
+              allDayBlockedEmployees.add(r.employee_id);
+            }
+          }
+          return;
+        }
+
         let current = new Date(r.start_time).getTime();
         const rawEnd = new Date(r.end_time || (current + 45 * 60000)).getTime();
         
         if (isNaN(current) || isNaN(rawEnd) || current >= rawEnd) return;
         const end = Math.min(rawEnd, current + 24 * 60 * 60 * 1000);
 
-        const meta = r.metadata || {};
         const isGroup = Boolean(meta.is_group_class === true && Number(meta.max_capacity || 0) > 1);
         const maxCap = Number(meta.max_capacity || 0);
         const attendeesCount = Array.isArray(meta.attendees) ? meta.attendees.length : (r.client_id ? 1 : 0);
-        const hasFreeSpots = isGroup && maxCap > 1 && attendeesCount < maxCap;
+        const hasFreeSpots = isGroup && maxCap > 1 && attendeesCount < maxCap && !meta.is_block;
         
         while (current < end) {
           const localD = new Date(current + offsetMs);
@@ -854,7 +911,7 @@ export async function getBookedTimesAction(
               }
               if (r.employee_id) {
                 timeSlotOccupancy.get(timeKey)!.add(r.employee_id);
-              } else {
+              } else if (meta.is_block) {
                 // Bloqueo general del negocio: ocupa a todos los profesionales
                 allStaffIds.forEach(id => timeSlotOccupancy.get(timeKey)!.add(id));
               }
@@ -864,7 +921,7 @@ export async function getBookedTimesAction(
         }
       });
 
-      // Bloquear cualquier horario donde todos los profesionales en turno estén ocupados o no haya nadie en turno
+      // Bloquear cualquier horario donde todos los profesionales en turno estén ocupados/bloqueados o no haya nadie en turno
       for (let m = 6 * 60; m <= 22 * 60; m += 15) {
         const hh = Math.floor(m / 60).toString().padStart(2, '0');
         const mm = (m % 60).toString().padStart(2, '0');
@@ -872,11 +929,15 @@ export async function getBookedTimesAction(
 
         const workingStaff = eligibleStaff.filter(emp => isEmpWorkingAtTime(emp, hh, mm));
         const busyStaff = timeSlotOccupancy.get(timeKey) || new Set<string>();
+        const busyWorkingCount = workingStaff.filter(emp => busyStaff.has(emp.id) || allDayBlockedEmployees.has(emp.id)).length;
 
-        // Si ningún colaborador elegible atiende en este horario, o todos los que atienden están ocupados
-        if (workingStaff.length === 0 || busyStaff.size >= workingStaff.length) {
+        if (isFullDayBlocked || workingStaff.length === 0 || busyWorkingCount >= workingStaff.length) {
           bookedTimesSet.add(timeKey);
         }
+      }
+
+      if (!isFullDayBlocked && eligibleStaff.length > 0 && eligibleStaff.every(emp => allDayBlockedEmployees.has(emp.id))) {
+        isFullDayBlocked = true;
       }
 
     } else {
@@ -920,17 +981,31 @@ export async function getBookedTimesAction(
       }
 
       (appointments || []).forEach((r: any) => {
+         const meta = r.metadata || {};
+         const allDayDate = getAllDayBlockDate(r);
+         if (allDayDate) {
+           if (allDayDate === date && (!r.employee_id || r.employee_id === employeeId)) {
+             isFullDayBlocked = true;
+             blockReasonLabel = meta.block_type || (r.employee_id ? 'Agenda bloqueada' : 'Empresa cerrada');
+             for (let m = 6 * 60; m <= 22 * 60; m += 15) {
+               const hh = Math.floor(m / 60).toString().padStart(2, '0');
+               const mm = (m % 60).toString().padStart(2, '0');
+               bookedTimesSet.add(`${hh}:${mm}`);
+             }
+           }
+           return;
+         }
+
          let current = new Date(r.start_time).getTime();
          const rawEnd = new Date(r.end_time || (current + 45 * 60000)).getTime();
          
          if (isNaN(current) || isNaN(rawEnd) || current >= rawEnd) return;
          const end = Math.min(rawEnd, current + 24 * 60 * 60 * 1000);
 
-         const meta = r.metadata || {};
          const isGroup = Boolean(meta.is_group_class === true && Number(meta.max_capacity || 0) > 1);
          const maxCap = Number(meta.max_capacity || 0);
          const attendeesCount = Array.isArray(meta.attendees) ? meta.attendees.length : (r.client_id ? 1 : 0);
-         const hasFreeSpots = isGroup && maxCap > 1 && attendeesCount < maxCap;
+         const hasFreeSpots = isGroup && maxCap > 1 && attendeesCount < maxCap && !meta.is_block;
          
          while (current < end) {
            const localD = new Date(current + offsetMs);
@@ -958,7 +1033,9 @@ export async function getBookedTimesAction(
     return { 
       success: true, 
       bookedTimes: Array.from(bookedTimesSet),
-      groupSlots: groupSlotsInfo
+      groupSlots: groupSlotsInfo,
+      isFullDayBlocked,
+      blockReason: blockReasonLabel || undefined
     };
   } catch (error: any) {
     console.error('Error fetching booked times:', error?.message || error);

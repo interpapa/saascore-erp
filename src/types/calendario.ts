@@ -118,6 +118,7 @@ export interface BlockInput {
   endDate?: string; // YYYY-MM-DD
   notes?: string;
   color?: string;
+  timezoneOffset?: string; // e.g. '-04:00'
 }
 
 export interface CourtResource {

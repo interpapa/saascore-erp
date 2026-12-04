@@ -5,12 +5,14 @@ import { isTimeWithinWorkingHours, formatAppointmentTime } from '@/lib/calendari
 import { 
   X, Calendar as CalendarIcon, Clock, User, Briefcase, DollarSign, 
   FileText, Check, Lock, CalendarRange, Building, Palmtree, Coffee, 
-  Wrench, ShieldAlert, Sparkles, CheckCircle2, AlertTriangle
+  Wrench, ShieldAlert, Sparkles, CheckCircle2, AlertTriangle,
+  Search, UserPlus, Users, Plus, Trash2
 } from 'lucide-react';
 import { Appointment, CreateAppointmentInput, BlockInput, Employee, Service, AppointmentStatus, CourtResource, DEFAULT_SPORTS_COURTS } from '@/types/calendario';
 import { Entity } from '@/lib/api/entities';
 import { AGENDA_20_COLORS, DEFAULT_AGENDA_COLOR } from '@/lib/calendario/calendarColors';
 import { matchesEmployeeService } from '@/lib/services/serviceMatching';
+import { isValidUUID } from '@/lib/core/uuid';
 
 export interface AppointmentModalProps {
   isOpen: boolean;
@@ -18,6 +20,7 @@ export interface AppointmentModalProps {
   onClose: () => void;
   onSave: (input: CreateAppointmentInput) => Promise<void>;
   onSaveBlock?: (input: BlockInput) => Promise<void>;
+  onQuickCreateClient?: (input: { name: string; phone?: string; tax_id?: string }) => Promise<Entity | null>;
   employees: Employee[];
   services: Service[];
   clients: Entity[];
@@ -54,6 +57,7 @@ export function AppointmentModal({
   onClose,
   onSave,
   onSaveBlock,
+  onQuickCreateClient,
   employees,
   services,
   clients,
@@ -67,8 +71,14 @@ export function AppointmentModal({
 }: AppointmentModalProps) {
   const [allowOutsideHours, setAllowOutsideHours] = useState(false);
   const [title, setTitle] = useState('');
+  const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
   const [serviceId, setServiceId] = useState('');
   const [clientId, setClientId] = useState('');
+  const [clientSearch, setClientSearch] = useState('');
+  const [isQuickCreatingClient, setIsQuickCreatingClient] = useState(false);
+  const [quickClientName, setQuickClientName] = useState('');
+  const [quickClientPhone, setQuickClientPhone] = useState('');
+  const [isSavingQuickClient, setIsSavingQuickClient] = useState(false);
   const [employeeId, setEmployeeId] = useState(initialEmployeeId || '');
   const [dateStr, setDateStr] = useState(toYYYYMMDD(new Date()));
   const [timeStr, setTimeStr] = useState('09:00');
@@ -79,11 +89,14 @@ export function AppointmentModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isGroupClass, setIsGroupClass] = useState(false);
+  const [maxCapacity, setMaxCapacity] = useState<number>(4);
+  const [groupAttendees, setGroupAttendees] = useState<Array<{ id: string; name: string; phone?: string }>>([]);
   const [customClientName, setCustomClientName] = useState('');
   const [color, setColor] = useState(DEFAULT_AGENDA_COLOR);
   const [location, setLocation] = useState(initialLocation || '');
   const [customLocation, setCustomLocation] = useState('');
   const [isFixedClass, setIsFixedClass] = useState(false);
+  const [showAdvancedLocation, setShowAdvancedLocation] = useState(false);
   const hasCourts = Boolean(courts && courts.length > 0);
 
   const selectedEmp = useMemo(() => employees.find(e => e.id === employeeId), [employees, employeeId]);
@@ -100,11 +113,35 @@ export function AppointmentModal({
     if (isNaN(start)) return null;
     const end = start + (durationMinutes || 60) * 60000;
 
+    // 0. Conflicto por bloqueo general de toda la empresa o bloqueo del día completo
+    const companyBlockConflict = existingAppointments.find((a) => {
+      if (a.status === 'cancelled' || a.status === 'no_show') return false;
+      if (!a.metadata?.is_block) return false;
+      if (a.employee_id && a.employee_id !== employeeId) return false;
+      if (a.metadata?.all_day) {
+        const bd = (a.metadata as any).block_date || (typeof a.start_time === 'string' && a.start_time.includes('T00:00:00') ? a.start_time.slice(0, 10) : toYYYYMMDD(new Date(a.start_time)));
+        return bd === dateStr;
+      }
+      const aStart = new Date(a.start_time).getTime();
+      const aEnd = new Date(a.end_time || aStart + 45 * 60000).getTime();
+      return aStart < end && start < aEnd;
+    });
+
+    if (companyBlockConflict) {
+      return {
+        type: 'block',
+        message: companyBlockConflict.employee_id
+          ? `🔒 El especialista tiene la agenda bloqueada en esa fecha/hora ("${companyBlockConflict.title}").`
+          : `🔒 La empresa está cerrada en esa fecha/hora ("${companyBlockConflict.title}").`,
+        conflictAppt: companyBlockConflict,
+      };
+    }
+
     // 1. Conflicto por especialista / médico
     if (employeeId) {
       const empConflict = existingAppointments.find((a) => {
         if (a.status === 'cancelled' || a.status === 'no_show') return false;
-        if (a.metadata?.is_slot_freed) return false;
+        if (a.metadata?.is_slot_freed || a.metadata?.is_block) return false;
         if (a.employee_id !== employeeId) return false;
         const aStart = new Date(a.start_time).getTime();
         const aEnd = new Date(a.end_time || aStart + 45 * 60000).getTime();
@@ -189,17 +226,27 @@ export function AppointmentModal({
       setLocation(initialLocation || '');
       setCustomLocation('');
       setIsFixedClass(false);
+      setIsGroupClass(false);
+      setMaxCapacity(4);
+      setGroupAttendees([]);
+      setShowAdvancedLocation(Boolean(initialLocation || (courts && courts.length > 0)));
       
       setServiceId('');
       setClientId(initialClientId || '');
+      setClientSearch('');
+      setIsQuickCreatingClient(false);
+      setQuickClientName('');
+      setQuickClientPhone('');
       setCustomClientName('');
-      setEmployeeId(initialEmployeeId || '');
+      const autoEmployeeId = initialEmployeeId || (employees.length === 1 ? employees[0].id : '');
+      setEmployeeId(autoEmployeeId);
       setAllowOutsideHours(false);
       setDurationMinutes(60);
       setStatus('scheduled');
       setPrice(0);
       setNotes('');
       setFormError(null);
+      setTitleManuallyEdited(false);
 
       // Inicialización para bloqueos
       setBlockMode('full_day');
@@ -213,10 +260,11 @@ export function AppointmentModal({
         setColor('#f43f5e');
       } else {
         setTitle('');
-        setColor(DEFAULT_AGENDA_COLOR);
+        const autoEmp = employees.find(e => e.id === autoEmployeeId);
+        setColor((autoEmp?.metadata?.color as string) || DEFAULT_AGENDA_COLOR);
       }
     }
-  }, [isOpen, initialDate, initialTime, initialClientId, type]);
+  }, [isOpen, initialDate, initialTime, initialClientId, initialEmployeeId, initialLocation, type, employees, courts]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -262,14 +310,19 @@ export function AppointmentModal({
 
     const s = services.find((srv) => srv.id === id);
     if (s) {
-      if (!title || title === s.name) setTitle(s.name);
+      if (!titleManuallyEdited || !title.trim()) {
+        setTitle(s.name);
+      }
       let dur = s.duration_minutes || 60;
       let prc = s.price !== undefined ? s.price : 0;
       
-      // Si no hay empleado seleccionado, intentar vincular automáticamente al especialista de esa rama
+      // Si no hay empleado seleccionado, intentar vincular automáticamente al especialista de esa rama/origen
       let activeEmpId = employeeId;
       if (!activeEmpId) {
-        const matchedEmp = employees.find(emp => matchesEmployeeService(emp, s.name));
+        const sourceEmpId = (s.metadata as any)?.source_employee_id;
+        const matchedEmp = sourceEmpId
+          ? employees.find(emp => emp.id === sourceEmpId)
+          : employees.find(emp => matchesEmployeeService(emp, s.name));
         if (matchedEmp) {
           activeEmpId = matchedEmp.id;
           setEmployeeId(matchedEmp.id);
@@ -295,8 +348,11 @@ export function AppointmentModal({
       setDurationMinutes(dur);
       setPrice(prc);
       
-      const isGroup = !!s.metadata?.is_group_session;
-      setIsGroupClass(isGroup);
+      const isGroup = Boolean(s.is_group_session || s.metadata?.is_group_session);
+      if (isGroup) {
+        setIsGroupClass(true);
+        setMaxCapacity(Number(s.max_capacity || s.metadata?.max_capacity || 4));
+      }
     }
   };
 
@@ -381,7 +437,22 @@ export function AppointmentModal({
       return;
     }
 
-    const apptTitle = title.trim() || (customClientName.trim() ? `Consulta - ${customClientName.trim()}` : (serviceId ? services.find((s) => s.id === serviceId)?.name || 'Consulta Médica' : 'Consulta Médica'));
+    const selectedServiceObj = services.find((s) => s.id === serviceId);
+    const resolvedServiceName = serviceId.startsWith('emp-branch-')
+      ? serviceId.replace('emp-branch-', '')
+      : serviceId.startsWith('emp-svc-')
+        ? serviceId.replace('emp-svc-', '')
+        : (selectedServiceObj?.name || '');
+
+    const selectedClientObj = clients.find((c) => c.id === clientId);
+    const apptTitle =
+      title.trim() ||
+      resolvedServiceName ||
+      (customClientName.trim()
+        ? `Cita - ${customClientName.trim()}`
+        : selectedClientObj?.name
+          ? `Cita - ${selectedClientObj.name}`
+          : 'Cita General');
 
     try {
       setIsSubmitting(true);
@@ -414,21 +485,33 @@ export function AppointmentModal({
         court_name: courtLocation || null,
         is_fixed_class: isFixedClass,
         allow_outside_hours: allowOutsideHours,
+        service_name: resolvedServiceName || title.trim() || undefined,
+        durationMinutes,
       };
       if (isGroupClass || isFixedClass) {
-        const s = services.find((srv) => srv.id === serviceId);
+        const cap = Math.max(2, Number(maxCapacity) || Number(selectedServiceObj?.metadata?.max_capacity) || 4);
         appointmentMetadata.is_group_class = true;
-        appointmentMetadata.max_capacity = s?.metadata?.max_capacity || 4;
-        appointmentMetadata.attendees = [];
-        appointmentMetadata.equipment = 'Carro de 72 pelotas presurizadas · Set de conos y escaleras';
+        appointmentMetadata.max_capacity = cap;
+        appointmentMetadata.attendees = groupAttendees.map(a => ({
+          id: a.id,
+          name: a.name,
+          phone: a.phone || '',
+          payment_status: 'pending',
+          joined_at: new Date().toISOString(),
+        }));
       }
       if (customClientName.trim()) {
         appointmentMetadata.client_name = customClientName.trim();
+      } else if (selectedClientObj) {
+        appointmentMetadata.client_name = selectedClientObj.name;
+        if (selectedClientObj.phone) appointmentMetadata.client_phone = selectedClientObj.phone;
       }
+
+      const dbServiceId = isValidUUID(serviceId) ? serviceId : null;
 
       await onSave({
         title: apptTitle,
-        service_id: serviceId || null,
+        service_id: dbServiceId,
         client_id: (isGroupClass || clientId === 'manual') ? null : (clientId || null),
         employee_id: employeeId || null,
         location: courtLocation || null,
@@ -787,18 +870,57 @@ export function AppointmentModal({
             /* VISTA NORMAL DE AGENDAR CITA / TURNO                     */
             /* ======================================================== */
             <>
-              {/* Service Selector */}
+              {/* 1. Profesional / Especialista (opcional al inicio para filtrar/autoasignar) */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <User size={14} className="text-slate-400" /> Profesional / Especialista
+                  </span>
+                  {employeeId && (
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
+                      Agenda y tarifas cargadas
+                    </span>
+                  )}
+                </label>
+                <select
+                  value={employeeId}
+                  onChange={(e) => handleEmployeeChange(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all"
+                >
+                  <option value="">-- Cualquier Profesional / Sin Asignar --</option>
+                  {employees.map((emp) => {
+                    const spec = 
+                      (emp.metadata as any)?.doctor_config?.specialty || 
+                      (emp.metadata as any)?.specialty || 
+                      (emp.metadata as any)?.dentist_config?.specialty ||
+                      (emp.metadata as any)?.role_title ||
+                      (emp.role !== 'Empleado' ? emp.role : '');
+                    return (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} {spec ? `· ${spec}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {/* 2. Procedimiento / Servicio (siempre muestra catálogo + servicios de especialistas) */}
               {(() => {
                 const selectedEmp = employees.find(e => e.id === employeeId);
                 const employeeParticularServices = ((selectedEmp?.metadata as any)?.services || []) as Array<{ id?: string; name: string; durationMinutes?: number; price?: number }>;
                 const empRoleTitle = ((selectedEmp?.metadata as any)?.role_title || selectedEmp?.role || '').trim();
                 const empGeneralName = ((selectedEmp?.metadata as any)?.general_service_name || '').trim();
                 const branchName = empGeneralName || (empRoleTitle && empRoleTitle !== 'Espacio / Recurso' && empRoleTitle !== 'Especialista' ? empRoleTitle : '');
+                const empSpecificNames = new Set([
+                  ...employeeParticularServices.map(ps => ps.name.trim().toLowerCase()),
+                  ...(branchName ? [branchName.toLowerCase()] : []),
+                ]);
+                const catalogOrAllServices = services.filter(s => !selectedEmp || !empSpecificNames.has(s.name.trim().toLowerCase()));
 
                 return (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                      <Briefcase size={14} className="text-slate-400" /> Procedimiento / Servicio
+                      <Briefcase size={14} className="text-slate-400" /> Servicio / Procedimiento
                     </label>
                     <select
                       value={serviceId}
@@ -807,28 +929,28 @@ export function AppointmentModal({
                     >
                       <option value="">
                         {employeeParticularServices.length > 0 || branchName || services.length > 0
-                          ? '-- Seleccionar Procedimiento (O escribe el título abajo) --'
-                          : '-- Personalizado (Escribe el título y duración abajo) --'}
+                          ? '-- Seleccionar Servicio / Procedimiento --'
+                          : '-- Servicio Personalizado (Escribe el título abajo) --'}
                       </option>
-                      {(employeeParticularServices.length > 0 || branchName) && (
-                        <optgroup label={`Procedimientos y Rama de ${selectedEmp?.name || 'Profesional'}`}>
+                      {selectedEmp && (employeeParticularServices.length > 0 || branchName) && (
+                        <optgroup label={`Servicios de ${selectedEmp.name}`}>
                           {branchName && !employeeParticularServices.some(ps => ps.name.toLowerCase() === branchName.toLowerCase()) && (
                             <option value={`emp-branch-${branchName}`}>
-                              {branchName} {Number((selectedEmp?.metadata as any)?.general_service_price) > 0 ? `($${(selectedEmp?.metadata as any)?.general_service_price})` : ''} ({Number((selectedEmp?.metadata as any)?.default_slot_minutes || 60)} min)
+                              {branchName} {Number((selectedEmp?.metadata as any)?.general_service_price) > 0 ? `($${(selectedEmp?.metadata as any)?.general_service_price})` : ''} • {Number((selectedEmp?.metadata as any)?.default_slot_minutes || 60)} min
                             </option>
                           )}
                           {employeeParticularServices.map((ps, idx) => (
                             <option key={`emp-svc-${idx}`} value={`emp-svc-${ps.name}`}>
-                              {ps.name} {ps.price !== undefined && ps.price > 0 ? `($${ps.price})` : ''} ({ps.durationMinutes || 45} min)
+                              {ps.name} {ps.price !== undefined && ps.price > 0 ? `($${ps.price})` : ''} • {ps.durationMinutes || 45} min
                             </option>
                           ))}
                         </optgroup>
                       )}
-                      {services.length > 0 && (
-                        <optgroup label="Servicios del Catálogo">
-                          {services.map((srv) => (
+                      {catalogOrAllServices.length > 0 && (
+                        <optgroup label={selectedEmp ? 'Otros Servicios del Negocio' : 'Servicios del Negocio'}>
+                          {catalogOrAllServices.map((srv) => (
                             <option key={srv.id} value={srv.id}>
-                              {srv.name} (${srv.price} • {srv.duration_minutes || 60} min)
+                              {srv.name} {srv.price > 0 ? `($${srv.price})` : ''} • {srv.duration_minutes || 60} min
                             </option>
                           ))}
                         </optgroup>
@@ -838,179 +960,177 @@ export function AppointmentModal({
                 );
               })()}
 
-              {/* Title Input */}
+              {/* 3. Título de la Cita (Sincronizado automático con el servicio, editable) */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Título de la Cita <span className="text-[10px] font-normal text-slate-400">(Opcional, se autogenera si se deja vacío)</span>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                  <span>Título de la Cita</span>
+                  <span className="text-[10px] font-normal text-slate-400">Se sincroniza con el servicio (editable)</span>
                 </label>
                 <input
                   type="text"
-                  placeholder="Ej: Consulta Médica, Control, Evaluación..."
+                  placeholder="Ej: Manicure Semipermanente, Consulta, Control..."
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all"
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setTitleManuallyEdited(e.target.value.trim().length > 0);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all font-medium"
                 />
               </div>
 
-              {/* Academy / Group Class Toggle */}
-              <div className="flex items-center gap-3 p-3 bg-fuchsia-50 dark:bg-fuchsia-900/20 rounded-xl border border-fuchsia-100 dark:border-fuchsia-800">
-                <input 
-                  type="checkbox" 
-                  checked={isGroupClass} 
-                  onChange={(e) => setIsGroupClass(e.target.checked)} 
-                  id="isGroupClass"
-                  className="w-4 h-4 text-fuchsia-600 rounded border-fuchsia-300 focus:ring-fuchsia-500 cursor-pointer"
-                />
-                <div className="flex-1">
-                  <label htmlFor="isGroupClass" className="text-sm font-bold text-fuchsia-900 dark:text-fuchsia-300 cursor-pointer">
-                    Habilitar Modo Academia (Clase Grupal)
-                  </label>
-                  <p className="text-[10px] text-fuchsia-700 dark:text-fuchsia-400">
-                    Al activar esto, no seleccionarás un cliente ahora. Podrás inscribir a múltiples alumnos desde los detalles de la clase.
-                  </p>
-                </div>
-              </div>
+              {/* 4. Cliente: Buscador por nombre/teléfono/cédula + Creación rápida inline */}
+              {!isGroupClass && (() => {
+                const normalizedSearch = clientSearch.trim().toLowerCase();
+                const filteredClients = normalizedSearch
+                  ? clients.filter(c =>
+                      (c.name || '').toLowerCase().includes(normalizedSearch) ||
+                      (c.phone || '').toLowerCase().includes(normalizedSearch) ||
+                      (c.tax_id || '').toLowerCase().includes(normalizedSearch)
+                    )
+                  : clients;
+                const selectedClientObj = clients.find(c => c.id === clientId);
+                const selectedClientDebt = Number((selectedClientObj?.metadata as any)?.total_debt || 0);
 
-              {/* Client & Employee Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Client */}
-                <div className={isGroupClass ? 'opacity-50 pointer-events-none' : ''}>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <User size={14} className="text-slate-400" /> Cliente
-                    </span>
-                    {clients.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (clientId === 'manual') {
-                            setClientId('');
-                            setCustomClientName('');
-                          } else {
-                            setClientId('manual');
-                          }
-                        }}
-                        className="text-[11px] text-primary hover:underline font-bold"
-                      >
-                        {clientId === 'manual' ? 'Elegir del directorio' : 'Escribir manual'}
-                      </button>
-                    )}
-                  </label>
-                  {clients.length > 0 && clientId !== 'manual' ? (
-                    <select
-                      value={clientId}
-                      onChange={(e) => setClientId(e.target.value)}
-                      disabled={isGroupClass}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all disabled:bg-slate-100 disabled:text-slate-400"
-                    >
-                      <option value="">{isGroupClass ? 'Múltiples alumnos (Modo Academia)' : '-- Seleccionar Cliente del Directorio --'}</option>
-                      {clients.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      placeholder="Escribe el nombre del cliente o teléfono..."
-                      value={customClientName}
-                      onChange={(e) => setCustomClientName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all"
-                    />
-                  )}
-                </div>
-
-                {/* Employee */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                    <User size={14} className="text-slate-400" /> Profesional / Empleado
-                  </label>
-                  <select
-                    value={employeeId}
-                    onChange={(e) => handleEmployeeChange(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all"
-                  >
-                    <option value="">-- Sin Asignar --</option>
-                    {employees.map((emp) => {
-                      const spec = 
-                        (emp.metadata as any)?.doctor_config?.specialty || 
-                        (emp.metadata as any)?.specialty || 
-                        (emp.metadata as any)?.dentist_config?.specialty ||
-                        (emp.metadata as any)?.role_title ||
-                        (emp.role !== 'Empleado' ? emp.role : '');
-                      return (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.name} {spec ? `· ${spec}` : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-              </div>
-
-              {/* Cancha / Pista (Recurso Físico) o Ubicación General */}
-              <div className="bg-slate-50 dark:bg-slate-900/60 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    {hasCourts ? '🎾 Pista / Cancha Asignada' : '📍 Ubicación / Espacio (Opcional)'}
-                  </label>
-                  {isFixedClass && (
-                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200">
-                      {hasCourts ? 'Clase Fija Semanal' : 'Turno Fijo'}
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 font-medium"
-                  >
-                    <option value="">{hasCourts ? '-- Sin Cancha Específica --' : '-- Sin Ubicación Específica --'}</option>
-                    {hasCourts && (courts || []).map((c) => (
-                      <option key={c.id} value={c.name}>
-                        {c.name} {c.type ? `(${c.type})` : ''}
-                      </option>
-                    ))}
-                    <option value="custom">
-                      {hasCourts ? '✏️ Escribir otra pista o espacio...' : '✏️ Escribir consultorio, sillón, cabina o sala...'}
-                    </option>
-                  </select>
-
-                  {location === 'custom' ? (
-                    <input
-                      type="text"
-                      placeholder={hasCourts ? 'Ej: Pista Central Exterior...' : 'Ej: Consultorio 2, Sillón 1...'}
-                      value={customLocation}
-                      onChange={(e) => setCustomLocation(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
-                    />
-                  ) : (
-                    <div className="text-[11px] text-slate-400 flex items-center px-1">
-                      {location ? `Asignada a ${location}` : (hasCourts ? 'Selecciona una pista para evitar choques.' : 'Opcional')}
+                return (
+                  <div className="p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <User size={14} className="text-primary" /> Cliente / Paciente
+                        {selectedClientObj && selectedClientDebt > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                            Debe ${selectedClientDebt.toFixed(2)}
+                          </span>
+                        )}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        {onQuickCreateClient && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsQuickCreatingClient(prev => !prev);
+                              if (!quickClientName && clientSearch.trim()) {
+                                setQuickClientName(clientSearch.trim());
+                              }
+                            }}
+                            className="text-[11px] font-black text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
+                          >
+                            <UserPlus size={12} />
+                            {isQuickCreatingClient ? 'Cancelar nuevo' : '+ Nuevo Cliente'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (clientId === 'manual') {
+                              setClientId('');
+                              setCustomClientName('');
+                            } else {
+                              setClientId('manual');
+                              setIsQuickCreatingClient(false);
+                            }
+                          }}
+                          className="text-[11px] text-primary hover:underline font-bold cursor-pointer"
+                        >
+                          {clientId === 'manual' ? 'Buscar en directorio' : 'Solo anotar nombre'}
+                        </button>
+                      </div>
                     </div>
-                  )}
-                </div>
 
-                <label className="flex items-center gap-2 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={isFixedClass}
-                    onChange={(e) => setIsFixedClass(e.target.checked)}
-                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-                  />
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                    {hasCourts
-                      ? 'Marcar como Clase Fija Recurrente (Bloquea la pista para los mismos alumnos semanalmente)'
-                      : 'Marcar como Turno Fijo Recurrente (Bloquea este horario semanalmente)'}
-                  </span>
-                </label>
-              </div>
+                    {isQuickCreatingClient ? (
+                      <div className="p-3 rounded-xl bg-white dark:bg-slate-950 border border-emerald-500/30 space-y-2.5 animate-in fade-in duration-150">
+                        <p className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
+                          Crear cliente en el directorio al instante:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Nombre completo *"
+                            value={quickClientName}
+                            onChange={(e) => setQuickClientName(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Teléfono / WhatsApp"
+                            value={quickClientPhone}
+                            onChange={(e) => setQuickClientPhone(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={isSavingQuickClient || !quickClientName.trim() || !onQuickCreateClient}
+                            onClick={async () => {
+                              if (!onQuickCreateClient || !quickClientName.trim()) return;
+                              setIsSavingQuickClient(true);
+                              try {
+                                const created = await onQuickCreateClient({
+                                  name: quickClientName.trim(),
+                                  phone: quickClientPhone.trim() || undefined,
+                                });
+                                if (created?.id) {
+                                  setClientId(created.id);
+                                  setClientSearch('');
+                                  setQuickClientName('');
+                                  setQuickClientPhone('');
+                                  setIsQuickCreatingClient(false);
+                                }
+                              } finally {
+                                setIsSavingQuickClient(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check size={13} />
+                            {isSavingQuickClient ? 'Guardando...' : 'Guardar y Seleccionar'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : clientId === 'manual' ? (
+                      <input
+                        type="text"
+                        placeholder="Escribe el nombre o teléfono del cliente pasajero..."
+                        value={customClientName}
+                        onChange={(e) => setCustomClientName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                          <input
+                            type="text"
+                            placeholder="Buscar cliente por nombre, teléfono o cédula..."
+                            value={clientSearch}
+                            onChange={(e) => setClientSearch(e.target.value)}
+                            className="w-full pl-8 pr-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+                          />
+                        </div>
+                        <select
+                          value={clientId}
+                          onChange={(e) => setClientId(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all"
+                        >
+                          <option value="">
+                            {filteredClients.length === 0
+                              ? '-- Sin coincidencias (usa + Nuevo Cliente) --'
+                              : `-- Seleccionar Cliente (${filteredClients.length}) --`}
+                          </option>
+                          {filteredClients.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}{c.phone ? ` · ${c.phone}` : ''}{Number((c.metadata as any)?.total_debt || 0) > 0 ? ` (Debe $${Number((c.metadata as any).total_debt).toFixed(0)})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
-              {/* Date & Time Row (Duración automática según procedimiento/especialista) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 5. Fecha, Hora y Duración */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                     <CalendarIcon size={14} className="text-slate-400" /> Fecha
@@ -1036,20 +1156,36 @@ export function AppointmentModal({
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Duración
+                  </label>
+                  <select
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value) || 60)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  >
+                    <option value={15}>15 min</option>
+                    <option value={30}>30 min</option>
+                    <option value={45}>45 min</option>
+                    <option value={60}>1 hora</option>
+                    <option value={90}>1h 30m</option>
+                    <option value={120}>2 horas</option>
+                    <option value={180}>3 horas</option>
+                  </select>
+                </div>
               </div>
 
-              {/* Alerta de Detección de Turno Ocupado / Duplicado en Tiempo Real */}
+              {/* Alerta de Detección de Turno Ocupado / Bloqueado / Duplicado en Tiempo Real */}
               {scheduleConflict && (
                 <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs space-y-2 animate-in fade-in duration-150">
                   <div className="flex items-center gap-2 font-black text-amber-800 dark:text-amber-300">
                     <AlertTriangle size={16} className="text-amber-600 shrink-0" />
-                    <span>⚠️ Turno No Disponible (Horario Ocupado)</span>
+                    <span>⚠️ Horario No Disponible</span>
                   </div>
                   <p className="text-amber-800 dark:text-amber-200 font-semibold leading-relaxed">
                     {scheduleConflict.message}
-                  </p>
-                  <p className="text-[11px] text-amber-700 dark:text-amber-300/80">
-                    Por favor selecciona otro horario o especialista para evitar citas duplicadas.
                   </p>
                   <div className="pt-1.5 flex items-center justify-between border-t border-amber-500/20">
                     <label className="flex items-center gap-2 font-bold cursor-pointer text-[11px] text-amber-900 dark:text-amber-200">
@@ -1059,13 +1195,13 @@ export function AppointmentModal({
                         onChange={(e) => setAllowOutsideHours(e.target.checked)}
                         className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500"
                       />
-                      <span>Permitir sobrecupo excepcional (Urgencia médica)</span>
+                      <span>Permitir sobrecupo excepcional</span>
                     </label>
                   </div>
                 </div>
               )}
 
-              {/* Alerta interactiva si el horario seleccionado está fuera de la jornada habitual del médico */}
+              {/* Alerta interactiva si el horario seleccionado está fuera de la jornada habitual */}
               {scheduleValidation?.hasScheduleConfigured && !scheduleValidation?.isWithinHours && !scheduleConflict && (
                 <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-900 dark:text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1079,13 +1215,29 @@ export function AppointmentModal({
                       onChange={(e) => setAllowOutsideHours(e.target.checked)}
                       className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500"
                     />
-                    <span className="text-[11px]">Permitir Horario Especial / Urgencia</span>
+                    <span className="text-[11px]">Permitir Horario Especial</span>
                   </label>
                 </div>
               )}
 
-              {/* Status & Price Row */}
+              {/* 6. Precio & Estado */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5"><DollarSign size={14} className="text-slate-400" /> Precio / Monto ($)</span>
+                    <span className="text-[10px] text-slate-400 font-normal">Atado al servicio y editable</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={price === 0 ? '' : price}
+                    onChange={(e) => setPrice(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
+                    placeholder="0.00 (Precio libre)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 font-bold"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                     Estado Inicial
@@ -1101,24 +1253,173 @@ export function AppointmentModal({
                     <option value="completed">Completada</option>
                   </select>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5"><DollarSign size={14} className="text-slate-400" /> Precio / Monto ($)</span>
-                    <span className="text-[10px] text-slate-400 font-normal">Editable / Libre</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={price === 0 ? '' : price}
-                    onChange={(e) => setPrice(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))}
-                    placeholder="0.00 (Precio libre)"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 font-bold"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Puedes ajustarlo para tratamientos específicos o dejarlo en $0 para valorarlo en caja.</p>
-                </div>
               </div>
+
+              {/* 7. Cita Múltiple / Por Cupos (Neutro, reemplaza "Modo Academia") */}
+              <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/25 rounded-2xl border border-indigo-200/70 dark:border-indigo-800/60 space-y-3">
+                <label htmlFor="isGroupClass" className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isGroupClass}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setIsGroupClass(next);
+                      if (next && clientId && clientId !== 'manual') {
+                        const chosen = clients.find(c => c.id === clientId);
+                        if (chosen && !groupAttendees.some(a => a.id === chosen.id)) {
+                          setGroupAttendees([{ id: chosen.id, name: chosen.name, phone: chosen.phone || '' }]);
+                        }
+                      }
+                    }}
+                    id="isGroupClass"
+                    className="w-4 h-4 text-indigo-600 rounded border-indigo-300 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <div className="flex-1">
+                    <span className="text-xs font-black text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                      <Users size={14} className="text-indigo-600" />
+                      Cita Múltiple / Por Cupos (Varios clientes en un mismo horario)
+                    </span>
+                    <p className="text-[10px] text-indigo-700/90 dark:text-indigo-300/80">
+                      Ideal para sesiones grupales, talleres, clases o atención compartida con cupo máximo.
+                    </p>
+                  </div>
+                </label>
+
+                {isGroupClass && (
+                  <div className="pt-2 border-t border-indigo-200/60 dark:border-indigo-800/50 space-y-2.5 animate-in fade-in duration-150">
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+                        Capacidad máxima (cupos):
+                      </label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={50}
+                        value={maxCapacity}
+                        onChange={(e) => setMaxCapacity(Math.max(2, Number(e.target.value) || 2))}
+                        className="w-24 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-indigo-300 dark:border-indigo-700 text-xs font-black text-center text-foreground"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+                          Participantes ({groupAttendees.length} / {maxCapacity})
+                        </span>
+                      </div>
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          if (!cid) return;
+                          const c = clients.find(item => item.id === cid);
+                          if (c && !groupAttendees.some(a => a.id === c.id) && groupAttendees.length < maxCapacity) {
+                            setGroupAttendees(prev => [...prev, { id: c.id, name: c.name, phone: c.phone || '' }]);
+                          }
+                        }}
+                        disabled={groupAttendees.length >= maxCapacity}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-indigo-200 dark:border-indigo-800 text-xs text-foreground"
+                      >
+                        <option value="">+ Agregar participante del directorio...</option>
+                        {clients
+                          .filter(c => !groupAttendees.some(a => a.id === c.id))
+                          .map(c => (
+                            <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>
+                          ))}
+                      </select>
+
+                      {groupAttendees.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {groupAttendees.map(att => (
+                            <span key={att.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-950 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-foreground">
+                              {att.name}
+                              <button
+                                type="button"
+                                onClick={() => setGroupAttendees(prev => prev.filter(a => a.id !== att.id))}
+                                className="text-rose-500 hover:text-rose-700"
+                              >
+                                <X size={11} />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Cancha / Ubicación (Prominente solo si el negocio usa canchas; opcional/colapsable en el resto) */}
+              {(hasCourts || showAdvancedLocation) ? (
+                <div className="bg-slate-50 dark:bg-slate-900/60 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      {hasCourts ? '🎾 Pista / Cancha Asignada' : '📍 Sala / Consultorio / Estación (Opcional)'}
+                    </label>
+                    {!hasCourts && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedLocation(false)}
+                        className="text-[10px] font-bold text-slate-400 hover:text-foreground"
+                      >
+                        Ocultar
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 font-medium"
+                    >
+                      <option value="">{hasCourts ? '-- Sin Cancha Específica --' : '-- Sin Espacio Específico --'}</option>
+                      {hasCourts && (courts || []).map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name} {c.type ? `(${c.type})` : ''}
+                        </option>
+                      ))}
+                      <option value="custom">
+                        {hasCourts ? '✏️ Escribir otra pista...' : '✏️ Escribir consultorio, cabina o mesa...'}
+                      </option>
+                    </select>
+
+                    {location === 'custom' ? (
+                      <input
+                        type="text"
+                        placeholder={hasCourts ? 'Ej: Pista Central...' : 'Ej: Mesa 2, Sillón 1...'}
+                        value={customLocation}
+                        onChange={(e) => setCustomLocation(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+                      />
+                    ) : (
+                      <div className="text-[11px] text-slate-400 flex items-center px-1">
+                        {location ? `Asignada a ${location}` : 'Opcional'}
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="flex items-center gap-2 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={isFixedClass}
+                      onChange={(e) => setIsFixedClass(e.target.checked)}
+                      className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Marcar como turno fijo semanal
+                    </span>
+                  </label>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedLocation(true)}
+                  className="text-[11px] font-bold text-slate-500 hover:text-primary flex items-center gap-1"
+                >
+                  <Plus size={12} /> Asignar sala / estación o marcar turno fijo (opcional)
+                </button>
+              )}
             </>
           )}
 

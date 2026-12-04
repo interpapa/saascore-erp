@@ -170,6 +170,60 @@ export default function ClientesPage() {
     fetchClients();
   }, [fetchClients]);
 
+  // Sincronización en tiempo real de clientes/deuda (Supabase Realtime + BroadcastChannel + Visibility)
+  useEffect(() => {
+    if (!currentTenant?.id) return;
+
+    const channel = supabase
+      .channel(`realtime-entities-${currentTenant.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'entities',
+          filter: `tenant_id=eq.${currentTenant.id}`,
+        },
+        () => {
+          fetchClients();
+        }
+      )
+      .subscribe();
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel('rendo_entities_sync');
+      bc.onmessage = (event) => {
+        if (event.data?.tenantId === currentTenant.id) {
+          fetchClients();
+        }
+      };
+    } catch {}
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchClients();
+      }
+    };
+    window.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      supabase.removeChannel(channel);
+      if (bc) bc.close();
+      window.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [currentTenant?.id, fetchClients]);
+
+  // Mantener selectedClient sincronizado cuando clients se refresca (ej. tras abonos/cargos de deuda)
+  useEffect(() => {
+    if (selectedClient?.id) {
+      const updated = clients.find(c => c.id === selectedClient.id);
+      if (updated && updated !== selectedClient) {
+        setSelectedClient(updated);
+      }
+    }
+  }, [clients, selectedClient]);
+
   useEffect(() => {
     if (activeTab === 'audit') {
       loadAuditLogs();
@@ -926,7 +980,7 @@ export default function ClientesPage() {
         }}
         onRefresh={fetchClients}
         tenantId={currentTenant?.id}
-        actor={actor}
+        actor={effectiveActor}
         customSchema={customSchema}
         initialTab={drawerInitialTab}
       />

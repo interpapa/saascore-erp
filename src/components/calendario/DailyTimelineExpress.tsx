@@ -73,24 +73,34 @@ export function DailyTimelineExpress({
   const day = String(currentDate.getDate()).padStart(2, '0');
   const dateStr = `${year}-${month}-${day}`;
 
+  const getEffectiveDayStr = (a: Appointment) => {
+    if (a.metadata?.is_block && a.metadata?.all_day) {
+      const bd = (a.metadata as any).block_date;
+      if (typeof bd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(bd)) return bd;
+      if (typeof a.start_time === 'string' && a.start_time.includes('T00:00:00')) {
+        return a.start_time.slice(0, 10);
+      }
+    }
+    try {
+      const d = new Date(a.start_time);
+      if (!isNaN(d.getTime())) {
+        const aYear = d.getFullYear();
+        const aMonth = String(d.getMonth() + 1).padStart(2, '0');
+        const aDay = String(d.getDate()).padStart(2, '0');
+        return `${aYear}-${aMonth}-${aDay}`;
+      }
+    } catch {}
+    return a.start_time.slice(0, 10);
+  };
+
   const dayAppointments = appointments
-    .filter((a) => {
-      try {
-        const d = new Date(a.start_time);
-        if (!isNaN(d.getTime())) {
-          const aYear = d.getFullYear();
-          const aMonth = String(d.getMonth() + 1).padStart(2, '0');
-          const aDay = String(d.getDate()).padStart(2, '0');
-          return `${aYear}-${aMonth}-${aDay}` === dateStr;
-        }
-      } catch {}
-      return a.start_time.startsWith(dateStr);
-    })
+    .filter((a) => getEffectiveDayStr(a) === dateStr)
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 
+  // Siempre conservar bloqueos generales de toda la empresa incluso al filtrar por un especialista
   const filteredDayAppointments = selectedEmployeeId === 'all'
     ? dayAppointments
-    : dayAppointments.filter((a) => a.employee_id === selectedEmployeeId);
+    : dayAppointments.filter((a) => a.employee_id === selectedEmployeeId || (!a.employee_id && Boolean(a.metadata?.is_block)));
 
   // Citas futuras a partir del final del día seleccionado
   const futureAppointments = appointments
@@ -302,51 +312,71 @@ export function DailyTimelineExpress({
 
             if (appt.metadata?.is_block) {
               const isAllDay = appt.metadata?.all_day === true;
+              const isCompanyWide = !appt.employee_id || appt.metadata?.scope === 'all';
+              const scopeStyle = isCompanyWide
+                ? 'border-rose-500/50 bg-rose-50/75 dark:bg-rose-950/30'
+                : 'border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/25';
+              const accentColor = isCompanyWide ? '#e11d48' : '#d97706';
               return (
                 <div
                   key={appt.id}
-                  className="border border-rose-500/40 bg-rose-50/50 dark:bg-rose-950/20 rounded-2xl p-4 shadow-xs space-y-3 transition-all"
-                  style={{ borderLeftColor: '#f43f5e', borderLeftWidth: '5px' }}
+                  className={`border rounded-2xl p-4 shadow-xs space-y-3 transition-all ${scopeStyle}`}
+                  style={{ borderLeftColor: accentColor, borderLeftWidth: '5px' }}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3">
-                      <div className="p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/15 text-rose-600 dark:text-rose-400 text-center shrink-0">
+                      <div className={`p-2.5 rounded-xl border text-center shrink-0 ${
+                        isCompanyWide
+                          ? 'border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}>
                         <Lock size={16} className="mx-auto mb-0.5" />
                         <span className="text-[10px] font-black font-mono block">
-                          {isAllDay ? 'TODO EL DÍA' : timeFormatted}
+                          {isAllDay ? 'TODO EL DÍA' : `${timeFormatted} - ${endTimeFormatted}`}
                         </span>
                       </div>
                       <div>
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <h4 
                             onClick={() => onSelectAppointment(appt)}
-                            className="text-sm font-black text-rose-700 dark:text-rose-300 hover:underline cursor-pointer transition-colors"
+                            className={`text-sm font-black hover:underline cursor-pointer transition-colors ${
+                              isCompanyWide ? 'text-rose-800 dark:text-rose-200' : 'text-amber-900 dark:text-amber-200'
+                            }`}
                           >
                             🔒 {appt.title}
                           </h4>
-                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-800 dark:text-rose-200 border border-rose-500/30">
-                            {String(appt.metadata?.block_type || 'Mantenimiento')}
+                          <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                            isCompanyWide
+                              ? 'bg-rose-600 text-white border-rose-700'
+                              : 'bg-amber-600 text-white border-amber-700'
+                          }`}>
+                            {isCompanyWide ? '🏢 TODA LA EMPRESA' : `👤 SOLO ${appt.employee_name || 'ESPECIALISTA'}`}
+                          </span>
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 border border-slate-300/60">
+                            {String(appt.metadata?.block_type || 'Bloqueo')}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500 font-medium mt-0.5">
-                          {appt.employee_name 
-                            ? `Especialista: ${appt.employee_name}` 
-                            : 'Toda la Empresa (Cierre General de Agenda)'}
+                        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-1">
+                          {isCompanyWide
+                            ? 'Bloquea todas las reservas web e internas de todo el negocio.'
+                            : `Bloquea únicamente la agenda de ${appt.employee_name || 'este profesional'} (el resto del equipo sigue disponible).`}
                         </p>
                         {appt.notes && (
-                          <p className="text-[11px] text-slate-400 italic mt-0.5">"{appt.notes}"</p>
+                          <p className="text-[11px] text-slate-500 italic mt-0.5">"{appt.notes}"</p>
                         )}
                       </div>
                     </div>
                   </div>
-                  <div className="pt-2 border-t border-rose-200/60 dark:border-rose-900/40">
+                  <div className="pt-2 border-t border-black/5 dark:border-white/10">
                     <button
                       type="button"
                       onClick={() => onSelectAppointment(appt)}
-                      className="w-full py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center justify-center gap-2 transition-all btn-haptic shadow-xs cursor-pointer"
+                      className={`w-full py-2 px-3 rounded-xl text-white text-xs font-black flex items-center justify-center gap-2 transition-all btn-haptic shadow-xs cursor-pointer ${
+                        isCompanyWide ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'
+                      }`}
                     >
                       <Lock size={13} />
-                      <span>Administrar / Desbloquear Horario</span>
+                      <span>Administrar / Desbloquear</span>
                     </button>
                   </div>
                 </div>

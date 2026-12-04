@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useTransition } from 'react';
+import { useState, useEffect, useCallback, useTransition, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { CalendarKPIs } from '@/components/calendario/CalendarKPIs';
 import { CalendarFilters } from '@/components/calendario/CalendarFilters';
@@ -21,7 +21,7 @@ import {
   updateAppointmentStatusAction,
   updateAppointmentMetadataAction,
 } from '@/app/actions/appointments';
-import { getEntitiesAction } from '@/app/actions/entities';
+import { getEntitiesAction, createEntityAction } from '@/app/actions/entities';
 import { Entity } from '@/lib/api/entities';
 import { getItemsAction } from '@/app/actions/items';
 import { supabase } from '@/lib/supabase';
@@ -108,12 +108,13 @@ export default function CalendarioPage() {
   const isTeamEnabled = isModuleActive(tenantModules, 'equipo');
   const isDentalActive = isModuleActive(tenantModules, 'odontologia');
   const useSportsCourts = Boolean(
-    currentTenant?.metadata?.features?.use_sports_courts === true ||
+    (currentTenant?.metadata as any)?.features?.use_sports_courts === true ||
     (currentTenant?.metadata?.booking_settings as any)?.enable_courts === true
   );
 
-  // Fetch Data Function (Adaptativo a Módulos Habilitados)
-  const fetchData = useCallback(async () => {
+  // Fetch Data Function (Adaptativo a Módulos Habilitados, con soporte silencioso para background)
+  const lastSilentFetchRef = useRef<number>(0);
+  const fetchData = useCallback(async (options?: { silent?: boolean }) => {
     if (!currentTenant) return;
     const activeActor = actor || (session?.userEmail ? {
       email: session.userEmail,
@@ -125,16 +126,18 @@ export default function CalendarioPage() {
     if (!activeActor) {
       setTimeout(() => {
         const latestActor = useERPStore.getState().session;
-        if (latestActor?.userEmail) fetchData();
+        if (latestActor?.userEmail) fetchData(options);
       }, 500);
       return;
     }
     try {
-      setIsLoading(true);
+      if (!options?.silent) {
+        setIsLoading(true);
+      }
       const [apptsRes, empRes, custRes, srvRes] = await Promise.allSettled([
         getAppointmentsAction(currentTenant.id, filterState, activeActor),
         getEntitiesAction(currentTenant.id, 'employee', 100, activeActor),
-        isCRMEnabled ? getEntitiesAction(currentTenant.id, 'customer', 100, activeActor) : Promise.resolve({ success: true, entities: [] }),
+        isCRMEnabled ? getEntitiesAction(currentTenant.id, 'customer', 300, activeActor) : Promise.resolve({ success: true, entities: [] }),
         getItemsAction(currentTenant.id, 'service', 100, activeActor),
       ]);
 
@@ -204,22 +207,68 @@ export default function CalendarioPage() {
         setClients(custRes.value.entities || []);
       }
 
-      if (srvRes.status === 'fulfilled' && srvRes.value.success) {
-        const mappedServices: Service[] = (srvRes.value.items || []).map((s: any) => ({
-          id: s.id,
-          tenant_id: s.tenant_id,
-          name: s.name,
-          description: s.description,
-          duration_minutes: s.metadata?.duration_minutes || 60,
-          price: s.base_price || 0,
-          is_active: s.is_active ?? true,
-        }));
-        setServices(mappedServices);
-      }
+      // Fusionar servicios de tabla `items` + procedimientos configurados en especialistas (/equipo)
+      const catalogServices: Service[] = (srvRes.status === 'fulfilled' && srvRes.value.success)
+        ? (srvRes.value.items || []).map((s: any) => ({
+            id: s.id,
+            tenant_id: s.tenant_id,
+            name: s.name,
+            description: s.description,
+            category: s.category,
+            duration_minutes: s.metadata?.duration_minutes || 60,
+            price: Number(s.base_price || 0),
+            is_active: s.is_active ?? true,
+            is_group_session: Boolean(s.metadata?.is_group_session),
+            max_capacity: Number(s.metadata?.max_capacity || 1),
+            metadata: s.metadata,
+          }))
+        : [];
+
+      const seenNames = new Set(catalogServices.map(s => s.name.trim().toLowerCase()));
+      const extraEmpServices: Service[] = [];
+
+      employeeEntities.forEach((emp: any) => {
+        if (emp.metadata?.bookable === false) return;
+        const empSvcs = Array.isArray(emp.metadata?.services) ? emp.metadata.services : [];
+        empSvcs.forEach((ps: any, idx: number) => {
+          const pName = String(ps?.name || '').trim();
+          if (!pName || seenNames.has(pName.toLowerCase())) return;
+          seenNames.add(pName.toLowerCase());
+          extraEmpServices.push({
+            id: `emp-svc::${emp.id}::${idx}::${pName}`,
+            tenant_id: currentTenant.id,
+            name: pName,
+            description: `Procedimiento de ${emp.name}`,
+            duration_minutes: Number(ps?.durationMinutes) || Number(emp.metadata?.default_slot_minutes) || 45,
+            price: Number(ps?.price) || 0,
+            is_active: true,
+            metadata: { source_employee_id: emp.id, source_employee_name: emp.name },
+          });
+        });
+
+        const generalName = String(emp.metadata?.general_service_name || '').trim();
+        if (generalName && !seenNames.has(generalName.toLowerCase())) {
+          seenNames.add(generalName.toLowerCase());
+          extraEmpServices.push({
+            id: `emp-branch::${emp.id}::${generalName}`,
+            tenant_id: currentTenant.id,
+            name: generalName,
+            description: `Consulta / Servicio de ${emp.name}`,
+            duration_minutes: Number(emp.metadata?.default_slot_minutes || emp.metadata?.general_slot_minutes) || 60,
+            price: Number(emp.metadata?.general_service_price) || 0,
+            is_active: true,
+            metadata: { source_employee_id: emp.id, source_employee_name: emp.name },
+          });
+        }
+      });
+
+      setServices([...catalogServices, ...extraEmpServices]);
     } catch (err: unknown) {
       console.error('[CalendarioPage Fetch Error]:', err);
     } finally {
-      setIsLoading(false);
+      if (!options?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [currentTenant?.id, actor, session?.userEmail, session?.token, session?.role, filterState, toast, isTeamEnabled, isCRMEnabled, isInventoryEnabled]);
 
@@ -227,21 +276,28 @@ export default function CalendarioPage() {
     fetchData();
   }, [fetchData]);
 
-    const broadcastLocalChange = useCallback(() => {
+    const broadcastLocalChange = useCallback((channelName: 'rendo_appointments_sync' | 'rendo_entities_sync' = 'rendo_appointments_sync') => {
     if (typeof window !== 'undefined' && currentTenant?.id) {
       try {
-        const bc = new BroadcastChannel('rendo_appointments_sync');
-        bc.postMessage({ type: 'APPOINTMENT_UPDATED', tenantId: currentTenant.id });
+        const bc = new BroadcastChannel(channelName);
+        bc.postMessage({ type: 'UPDATED', tenantId: currentTenant.id });
         bc.close();
       } catch {}
     }
   }, [currentTenant?.id]);
 
-  // Sincronización en Vivo Multicapa (WebSocket Realtime + Cross-Tab Broadcast + Window Focus + Heartbeat)
+  // Sincronización en Vivo Multicapa (WebSocket Realtime + Cross-Tab Broadcast + Visibility + Heartbeat 15m)
   useEffect(() => {
     if (!currentTenant?.id) return;
 
-    // 1. Canal WebSocket Supabase Realtime (Citas creadas desde dispositivos externos o pacientes)
+    const silentRefresh = () => {
+      const now = Date.now();
+      if (now - lastSilentFetchRef.current < 2500) return;
+      lastSilentFetchRef.current = now;
+      fetchData({ silent: true });
+    };
+
+    // 1. Canal WebSocket Supabase Realtime (Citas y Clientes/Deuda)
     const channel = supabase
       .channel(`realtime-appointments-${currentTenant.id}`)
       .on(
@@ -253,43 +309,61 @@ export default function CalendarioPage() {
           filter: `tenant_id=eq.${currentTenant.id}`,
         },
         () => {
-          fetchData();
+          silentRefresh();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'entities',
+          filter: `tenant_id=eq.${currentTenant.id}`,
+        },
+        () => {
+          silentRefresh();
         }
       )
       .subscribe();
 
     // 2. BroadcastChannel para sincronización instantánea (<1ms) entre pestañas del mismo navegador
     let bc: BroadcastChannel | null = null;
+    let bcEntities: BroadcastChannel | null = null;
     try {
       bc = new BroadcastChannel('rendo_appointments_sync');
       bc.onmessage = (event) => {
         if (event.data?.tenantId === currentTenant.id) {
-          fetchData();
+          silentRefresh();
+        }
+      };
+      bcEntities = new BroadcastChannel('rendo_entities_sync');
+      bcEntities.onmessage = (event) => {
+        if (event.data?.tenantId === currentTenant.id) {
+          silentRefresh();
         }
       };
     } catch {}
 
-    // 3. Auto-refresco inteligente al cambiar o volver a enfocar la pestaña del navegador
+    // 3. Auto-refresco silencioso al volver a enfocar la pestaña (con throttle)
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchData();
+        silentRefresh();
       }
     };
     window.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleVisibilityChange);
 
-    // 4. Latido periódico de seguridad cada 30 segundos si la pestaña está activa
+    // 4. Latido periódico silencioso cada 15 minutos si la pestaña está activa
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        fetchData();
+        fetchData({ silent: true });
       }
-    }, 30000);
+    }, 15 * 60 * 1000);
 
     return () => {
       supabase.removeChannel(channel);
       if (bc) bc.close();
+      if (bcEntities) bcEntities.close();
       window.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleVisibilityChange);
       clearInterval(heartbeatInterval);
     };
   }, [currentTenant?.id, fetchData]);
@@ -309,14 +383,25 @@ export default function CalendarioPage() {
     }
 
     try {
-      const res = await createAppointmentBlockAction(currentTenant.id, input, activeActor);
+      const offMin = -new Date().getTimezoneOffset();
+      const absMin = Math.abs(offMin);
+      const tzSign = offMin >= 0 ? '+' : '-';
+      const tzHh = String(Math.floor(absMin / 60)).padStart(2, '0');
+      const tzMm = String(absMin % 60).padStart(2, '0');
+      const browserTzOffset = `${tzSign}${tzHh}:${tzMm}`;
+
+      const res = await createAppointmentBlockAction(
+        currentTenant.id,
+        { ...input, timezoneOffset: input.timezoneOffset || browserTzOffset },
+        activeActor
+      );
       if (res.success) {
         toast({
           variant: 'success',
           title: 'Bloqueo registrado',
           description: `Se aplicó el bloqueo (${input.title}) en la agenda exitosamente.`,
         });
-        fetchData();
+        fetchData({ silent: true });
         broadcastLocalChange();
       } else {
         toast({
@@ -539,6 +624,45 @@ export default function CalendarioPage() {
     }
   };
 
+  const handleQuickCreateClient = async (input: { name: string; phone?: string; tax_id?: string }): Promise<Entity | null> => {
+    if (!currentTenant) return null;
+    const activeActor = effectiveActor || actor;
+    if (!activeActor) {
+      toast({ variant: 'error', title: 'Error', description: 'Tu sesión ha expirado.' });
+      return null;
+    }
+
+    const res = await createEntityAction(
+      {
+        type: 'customer',
+        name: input.name.trim(),
+        phone: input.phone?.trim() || undefined,
+        tax_id: input.tax_id?.trim() || undefined,
+        status: 'active',
+        metadata: { source: 'calendario_quick_create', total_debt: 0 },
+      },
+      currentTenant.id,
+      activeActor
+    );
+
+    if (res.success && res.entity) {
+      setClients(prev => [res.entity as Entity, ...prev.filter(c => c.id !== res.entity?.id)]);
+      broadcastLocalChange('rendo_entities_sync');
+      toast({
+        variant: 'success',
+        title: 'Cliente creado',
+        description: `${res.entity.name} agregado al directorio y listo para agendar.`,
+      });
+      return res.entity as Entity;
+    }
+    toast({
+      variant: 'error',
+      title: 'No se pudo crear el cliente',
+      description: res.error || 'Verifica los datos e intenta nuevamente.',
+    });
+    return null;
+  };
+
   // Open Create Modal for a specific date slot
   const handleSelectDateSlot = (date: Date, timeStr?: string, prefillCourt?: string, prefillEmployeeId?: string) => {
     setSelectedEmployeeForCreate(prefillEmployeeId || null);
@@ -602,7 +726,11 @@ export default function CalendarioPage() {
       }
 
       if (!res?.success) throw new Error(res?.error || 'Error al actualizar.');
-      broadcastLocalChange();
+      broadcastLocalChange('rendo_appointments_sync');
+      if (newMetadata?.payment_status === 'paid' || newMetadata?.payment_status === 'pending') {
+        broadcastLocalChange('rendo_entities_sync');
+        fetchData({ silent: true });
+      }
       toast({
         variant: 'success',
         title: newMetadata?.payment_status === 'paid'
@@ -898,6 +1026,7 @@ export default function CalendarioPage() {
         initialLocation={selectedCourtForCreate}
         initialEmployeeId={selectedEmployeeForCreate}
         existingAppointments={appointments}
+        onQuickCreateClient={handleQuickCreateClient}
       />
 
       {/* Appointment Details & Status Transition Modal */}

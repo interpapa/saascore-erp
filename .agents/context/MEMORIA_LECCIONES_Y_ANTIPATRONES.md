@@ -89,6 +89,17 @@
   - Verificar explícitamente con `tsc --noEmit` cada archivo editado aunque `next.config.ts` tenga `ignoreBuildErrors: true`.
   - **Cero objetos o re-exportaciones de tipos en archivos `'use server'`:** En Next.js 16 (Turbopack), tanto `export const OBJETO = { ... }` (`DEFAULT_FISCAL_SETTINGS` en `tenant.ts`) como `export type { MiTipo }` (`documents.ts`) rompen `ensureServerEntryExports` en tiempo de ejecución (`found object` o `ReferenceError`), tumbando el chunk compartido de Server Actions. Solo exportar `async function`, o `export interface` / `export type X = ...` declarados en el propio archivo.
 
+### 3.4 "Bloqueos en UTC (`T00:00:00.000Z`), canchas visibles para todos y deuda desincronizada (`debt_balance` vs `total_debt`)"
+* **El Error (2026-12-03):**
+  1. `createAppointmentBlockAction` guardaba días completos como `YYYY-MM-DDT00:00:00.000Z` y bloqueos por hora sin offset (`-04:00`). En Caracas (`-04:00`), un bloqueo del día `D` se desplazaba al día `D-1 20:00`, ocultándose en la vista del día `D` y dejando horas abiertas desde las `20:00` en `/reservas`. Además `processBookingAction` ignoraba `employee_id: null` (bloqueo de toda la empresa).
+  2. `BookingConfigModal` y `AppointmentModal` exponían `Pistas / Canchas`, `"Modo Academia"` y `"Carro de 72 pelotas..."` a todo negocio por defecto.
+  3. `AppointmentDetailsModal` leía `metadata.debt_balance` en lugar de `metadata.total_debt`, y marcar `"Dejar Pago Pendiente"` no sincronizaba `entities.metadata.total_debt`.
+  4. `calendario/page.tsx` disparaba un polling con spinner cada `30000ms` (30s) además de Supabase Realtime.
+* **Regla Preventiva:**
+  - Todo bloqueo debe persistir `start_time`/`end_time` con offset local explícito (`-04:00`) + `metadata.block_date`, y validar `employee_id IS NULL` en **todas** las compuertas (`processBookingAction`, `getBookedTimesAction`, `createAppointmentAction`).
+  - La deuda canónica de clientes vive en `entities.metadata.total_debt`, sincronizada idempotente con `debt_synced_amount` y propagada vía Supabase Realtime + `BroadcastChannel('rendo_entities_sync')`.
+  - Mantener polling de respaldo silencioso en **15 minutos (`900000ms`)** apoyado en Realtime para evitar parpadeos y egress innecesario.
+
 ---
 
 ## ⚡ CATEGORÍA 4: PROTOCOLO DE APRENDIZAJE VIVO (CÓMO REGISTRAR UN NUEVO ERROR)

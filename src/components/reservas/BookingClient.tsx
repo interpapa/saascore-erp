@@ -419,9 +419,11 @@ export default function BookingClient({
     || '';
 
   const hasCourts = Boolean(
-    tenant?.metadata?.sports_courts && 
-    Array.isArray(tenant.metadata.sports_courts) && 
-    tenant.metadata.sports_courts.length > 0
+    tenant?.metadata?.booking_settings?.enable_courts === true ||
+    tenant?.metadata?.features?.use_sports_courts === true ||
+    (tenant?.metadata?.sports_courts &&
+      Array.isArray(tenant.metadata.sports_courts) &&
+      tenant.metadata.sports_courts.length > 0)
   );
 
   const settings = useMemo(() => {
@@ -449,7 +451,7 @@ export default function BookingClient({
   const resourceName = settings.resourceName;
 
   const [step, setStep] = useState(1);
-  const [selectedService, setSelectedService] = useState<{name: string, durationMinutes: number, priceText?: string, basePrice?: number, isCustomPrice?: boolean, icon?: string, category?: string} | null>(null);
+  const [selectedService, setSelectedService] = useState<{name: string, durationMinutes: number, priceText?: string, basePrice?: number, isCustomPrice?: boolean, icon?: string, category?: string, isGroupSession?: boolean, maxCapacity?: number} | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedBarber, setSelectedBarber] = useState<Employee | null>(null);
   const [selectedBarberPrice, setSelectedBarberPrice] = useState<number | undefined>(undefined);
@@ -486,6 +488,8 @@ export default function BookingClient({
       hasHidden: boolean;
       basePrice?: number;
       category: string;
+      isGroupSession?: boolean;
+      maxCapacity?: number;
     }
     const allServices = new Map<string, ServiceAgg>();
     
@@ -498,6 +502,8 @@ export default function BookingClient({
         const cat = resolveCategoryName(detectedDomain, item.category || 'Servicios Clínicos');
         const dur = Number(item.metadata?.duration_minutes || item.metadata?.durationMinutes) || 45;
         const price = Number(item.base_price) || 0;
+        const isGrp = Boolean(item.metadata?.is_group_session || item.is_group_session);
+        const maxCap = Number(item.metadata?.max_capacity || item.max_capacity || 1);
 
         if (!allServices.has(key)) {
           allServices.set(key, {
@@ -508,6 +514,8 @@ export default function BookingClient({
             hasHidden: false,
             basePrice: price > 0 ? price : undefined,
             category: cat,
+            isGroupSession: isGrp,
+            maxCapacity: maxCap > 1 ? maxCap : undefined,
           });
         }
       });
@@ -627,6 +635,8 @@ export default function BookingClient({
         isCustomPrice: s.hasHidden || s.prices.length === 0,
         icon,
         category: s.category || 'General',
+        isGroupSession: s.isGroupSession,
+        maxCapacity: s.maxCapacity,
       };
     });
   }, [employees, catalogServices, settings.showPrices, settings.noPriceLabel, configuredRolesMap]);
@@ -869,6 +879,8 @@ export default function BookingClient({
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [bookedTimes, setBookedTimes] = useState<string[]>(Array.isArray(initialBookedTimes) ? initialBookedTimes : []);
   const [groupSlots, setGroupSlots] = useState<Record<string, { spotsTaken: number; maxCapacity: number; remainingSpots: number }>>({});
+  const [isFullDayBlocked, setIsFullDayBlocked] = useState(false);
+  const [fullDayBlockReason, setFullDayBlockReason] = useState('');
   const [isLoadingTimes, setIsLoadingTimes] = useState(false);
   const [timesRefreshKey, setTimesRefreshKey] = useState(0);
   
@@ -1011,6 +1023,8 @@ export default function BookingClient({
         if (!isCancelled && result && result.success) {
           setBookedTimes(result.bookedTimes || []);
           setGroupSlots((result as any).groupSlots || {});
+          setIsFullDayBlocked(Boolean((result as any).isFullDayBlocked));
+          setFullDayBlockReason(String((result as any).blockReason || ''));
         }
       } catch (err) {
         console.warn('[BookingClient] Error fetching booked times:', err);
@@ -1083,10 +1097,11 @@ export default function BookingClient({
     const svcNameLower = (selectedService?.name || '').toLowerCase();
     const isSportsSvc = svcNameLower.includes('padel') || svcNameLower.includes('pádel') || svcNameLower.includes('tenis') || hasCourts;
     const isGroupSvc = Boolean(
+      selectedService?.isGroupSession ||
       (isSportsSvc && (svcNameLower.includes('grupal') || svcNameLower.includes('grupo'))) ||
       (selectedTime && groupSlots[selectedTime] && Number(groupSlots[selectedTime].maxCapacity || 0) > 1)
     );
-    const slotMaxCapacity = (selectedTime && groupSlots[selectedTime]?.maxCapacity) || (isGroupSvc ? 4 : 1);
+    const slotMaxCapacity = (selectedTime && groupSlots[selectedTime]?.maxCapacity) || selectedService?.maxCapacity || (isGroupSvc ? 4 : 1);
 
     const bookingPayload = {
       tenantId: tenant.id,
@@ -2009,12 +2024,18 @@ export default function BookingClient({
                         );
                       })()}
                     </div>
-                  ) : allTimes.filter(t => isSlotAvailable(t.value24, slotInterval, bookedTimes, selectedDate)).length === 0 ? (
-                    <div className="bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/50 rounded-2xl p-5 text-center">
-                      <p className="text-slate-800 dark:text-slate-200 text-sm font-bold mb-1">
-                        {selectedDate === toLocalDateString(new Date()) 
-                          ? 'La jornada de atención para hoy ya ha finalizado o no hay turnos disponibles' 
-                          : 'No quedan turnos libres disponibles para este día'}
+                  ) : isFullDayBlocked || allTimes.filter(t => isSlotAvailable(t.value24, slotInterval, bookedTimes, selectedDate)).length === 0 ? (
+                    <div className={`rounded-2xl p-5 text-center border ${
+                      isFullDayBlocked
+                        ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/60'
+                        : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/50'
+                    }`}>
+                      <p className={`text-sm font-bold mb-1 ${isFullDayBlocked ? 'text-rose-800 dark:text-rose-200' : 'text-slate-800 dark:text-slate-200'}`}>
+                        {isFullDayBlocked
+                          ? `🔒 Día cerrado / sin atención${fullDayBlockReason ? ` (${fullDayBlockReason})` : ''}`
+                          : selectedDate === toLocalDateString(new Date())
+                            ? 'La jornada de atención para hoy ya ha finalizado o no hay turnos disponibles'
+                            : 'No quedan turnos libres disponibles para este día'}
                       </p>
                       <p className="text-slate-500 text-xs mb-3">
                         Puedes reservar para el siguiente día disponible:

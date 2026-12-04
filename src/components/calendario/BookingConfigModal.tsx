@@ -266,18 +266,20 @@ export function BookingConfigModal({
             Horarios & Precios
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('courts')}
-            className={`pb-2.5 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 shrink-0 ${
-              activeTab === 'courts'
-                ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400 font-black'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <span>🎾</span>
-            Pistas / Canchas {enableCourts ? `(${courts.filter(c => c.is_active).length})` : '(Inactivo)'}
-          </button>
+          {(enableCourts || Boolean((tenant?.metadata as any)?.features?.use_sports_courts)) && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('courts')}
+              className={`pb-2.5 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 shrink-0 ${
+                activeTab === 'courts'
+                  ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400 font-black'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <span>🎾</span>
+              Pistas / Canchas {enableCourts ? `(${courts.filter(c => c.is_active).length})` : '(Inactivo)'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -505,6 +507,25 @@ export function BookingConfigModal({
                     className="w-full bg-slate-50 dark:bg-slate-800/80 border border-border rounded-xl px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
+
+                {/* Opción discreta solo para negocios deportivos (evita ruido a clínicas/estéticas) */}
+                {!enableCourts && (
+                  <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      ¿Tu negocio alquila pistas o canchas deportivas?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnableCourts(true);
+                        setActiveTab('courts');
+                      }}
+                      className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
+                    >
+                      Habilitar modo canchas ↗
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

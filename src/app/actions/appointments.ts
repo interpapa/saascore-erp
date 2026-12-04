@@ -7,7 +7,7 @@ import { validateUserTenantAccess } from '@/lib/core/tenantSecurity';
 import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import { eventBus } from '@/lib/core/events/eventBus';
 import { revalidatePath } from 'next/cache';
-import { ActionActor } from './entities';
+import { ActionActor, adjustCustomerDebtAction } from './entities';
 import { isValidUUID, isTemporaryId, sanitizeUUID } from '@/lib/core/uuid';
 
 function safeRevalidate(path: string, tenantId?: string) {
@@ -23,6 +23,10 @@ function safeRevalidate(path: string, tenantId?: string) {
       // Graceful degradation when dynamic booking path fails to revalidate
     }
   }
+}
+
+function normalizeTimezoneOffset(raw?: string | null): string {
+  return raw && /^[+-]\d{2}:\d{2}$/.test(raw) ? raw : '-04:00';
 }
 import {
   Appointment,
@@ -256,26 +260,41 @@ export async function createAppointmentAction(
     const calculatedEndTime = payload.end_time || 
       new Date(new Date(payload.start_time).getTime() + (payload.duration_minutes || 60) * 60000).toISOString();
 
-    // Prevención de colisión defensiva 1: verificar que el especialista/coach no tenga otra cita activa en ese rango horario
-    if (payload.employee_id && payload.status !== 'cancelled' && !payload.metadata?.is_slot_freed) {
+    // Prevención de colisión defensiva 1: verificar bloqueos de empresa y que el especialista no tenga otra cita activa
+    const allowOverbook = Boolean(payload.metadata?.allow_outside_hours);
+    if (!allowOverbook && payload.status !== 'cancelled' && !payload.metadata?.is_slot_freed) {
       try {
-        const { data: overlapping } = await supabaseAdmin
+        let collisionQuery = supabaseAdmin
           .from('appointments')
-          .select('id, title, start_time, end_time')
+          .select('id, title, start_time, end_time, employee_id, metadata')
           .eq('tenant_id', tenantId)
-          .eq('employee_id', payload.employee_id)
           .neq('status', 'cancelled')
           .neq('status', 'no_show')
           .lt('start_time', calculatedEndTime)
-          .gt('end_time', payload.start_time)
-          .limit(1);
+          .gt('end_time', payload.start_time);
 
-        if (overlapping && overlapping.length > 0) {
-          const oStart = formatAppointmentTime(overlapping[0].start_time);
-          const oEnd = formatAppointmentTime(overlapping[0].end_time);
+        if (payload.employee_id) {
+          collisionQuery = collisionQuery.or(`employee_id.eq.${payload.employee_id},employee_id.is.null`);
+        } else {
+          collisionQuery = collisionQuery.is('employee_id', null);
+        }
+
+        const { data: overlapping } = await collisionQuery;
+        const realConflict = (overlapping || []).find((o: any) => {
+          const isGeneralBlock = o.employee_id === null && Boolean(o.metadata?.is_block);
+          const isSameEmp = Boolean(payload.employee_id && o.employee_id === payload.employee_id);
+          return isGeneralBlock || isSameEmp;
+        });
+
+        if (realConflict) {
+          const isBlock = Boolean(realConflict.metadata?.is_block);
+          const oStart = formatAppointmentTime(realConflict.start_time);
+          const oEnd = formatAppointmentTime(realConflict.end_time);
           return {
             success: false,
-            error: `⚠️ Turno no disponible: El profesional ya tiene una cita agendada en ese horario (${oStart} a ${oEnd}: "${overlapping[0].title || 'Cita'}"). No es posible agendar dos reservas simultáneas en el mismo turno.`
+            error: isBlock
+              ? `🔒 Horario bloqueado (${realConflict.title || 'Cierre / Mantenimiento'}). No se pueden agendar citas en ese turno.`
+              : `⚠️ Turno no disponible: El profesional ya tiene una cita agendada en ese horario (${oStart} a ${oEnd}: "${realConflict.title || 'Cita'}"). No es posible agendar dos reservas simultáneas en el mismo turno.`
           };
         }
       } catch {
@@ -611,18 +630,50 @@ export async function updateAppointmentMetadataAction(
       return { success: true, localOnly: true } as any;
     }
 
-    // 1. Obtener metadata actual para fusionar de forma segura sin sobreescribir otros campos
+    // 1. Obtener cita actual para fusionar metadata de forma segura y sincronizar deuda en CRM si cambia estado de pago
     const { data: currentAppt } = await supabaseAdmin
       .from('appointments')
-      .select('metadata')
+      .select('metadata, client_id, price, title')
       .eq('id', id)
       .eq('tenant_id', tenantId)
       .maybeSingle();
 
-    const mergedMetadata = {
-      ...(typeof currentAppt?.metadata === 'object' && currentAppt?.metadata !== null ? currentAppt.metadata : {}),
+    const existingMeta = (typeof currentAppt?.metadata === 'object' && currentAppt?.metadata !== null ? currentAppt.metadata : {}) as Record<string, any>;
+    const mergedMetadata: Record<string, any> = {
+      ...existingMeta,
       ...metadata,
     };
+
+    const clientUuid = sanitizeUUID(currentAppt?.client_id || mergedMetadata.entity_id);
+    const prevSyncedDebt = Number(existingMeta.debt_synced_amount || 0);
+    const targetPayStatus = metadata.payment_status as string | undefined;
+    const effectivePrice = Math.max(0, Number(currentAppt?.price ?? mergedMetadata.price ?? 0));
+
+    if (clientUuid && isValidUUID(clientUuid) && !isTemporaryId(clientUuid)) {
+      if (targetPayStatus === 'pending' && effectivePrice > 0 && prevSyncedDebt === 0) {
+        const debtRes = await adjustCustomerDebtAction(
+          tenantId,
+          clientUuid,
+          effectivePrice,
+          `Saldo pendiente de cita: ${currentAppt?.title || mergedMetadata.service_name || 'Servicio'}`,
+          actor
+        );
+        if (debtRes.success) {
+          mergedMetadata.debt_synced_amount = effectivePrice;
+        }
+      } else if (targetPayStatus === 'paid' && prevSyncedDebt > 0) {
+        const debtRes = await adjustCustomerDebtAction(
+          tenantId,
+          clientUuid,
+          -prevSyncedDebt,
+          `Cobro de cita liquidado: ${currentAppt?.title || mergedMetadata.service_name || 'Servicio'}`,
+          actor
+        );
+        if (debtRes.success) {
+          mergedMetadata.debt_synced_amount = 0;
+        }
+      }
+    }
 
     const { error } = await supabaseAdmin
       .from('appointments')
@@ -655,6 +706,8 @@ export async function updateAppointmentMetadataAction(
     });
 
     safeRevalidate('/calendario', tenantId);
+    safeRevalidate('/clientes');
+    safeRevalidate('/caja');
     return { success: true };
   } catch (err: any) {
     console.error('[updateAppointmentMetadataAction Error]:', (err as Error).message);
@@ -1637,6 +1690,30 @@ export async function deleteAppointmentAction(
       return { success: true, localOnly: true };
     }
 
+    // Si la cita tenía deuda sincronizada en CRM y aún no fue cobrada, revertirla antes de borrar
+    try {
+      const { data: existingAppt } = await supabaseAdmin
+        .from('appointments')
+        .select('client_id, title, metadata')
+        .eq('id', id)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+
+      const syncedDebt = Number((existingAppt?.metadata as any)?.debt_synced_amount || 0);
+      const clientUuid = sanitizeUUID(existingAppt?.client_id || (existingAppt?.metadata as any)?.entity_id);
+      if (syncedDebt > 0 && clientUuid && isValidUUID(clientUuid) && !isTemporaryId(clientUuid)) {
+        await adjustCustomerDebtAction(
+          tenantId,
+          clientUuid,
+          -syncedDebt,
+          `Reverso automático por eliminación de cita: ${existingAppt?.title || 'Cita'}`,
+          actor
+        );
+      }
+    } catch {
+      // No bloquear eliminación por reverso preventivo
+    }
+
     const { error } = await supabaseAdmin
       .from('appointments')
       .delete()
@@ -1708,6 +1785,7 @@ export async function createAppointmentBlockAction(
     const safeEmployeeId = payload.scope === 'employee' ? sanitizeUUID(payload.employeeId) || null : null;
     const blockColor = payload.color || '#f43f5e';
     const reasonType = payload.reasonType || 'Mantenimiento';
+    const tzOffset = normalizeTimezoneOffset(payload.timezoneOffset);
 
     // Determinar la lista de registros a insertar
     const recordsToInsert: any[] = [];
@@ -1741,6 +1819,9 @@ export async function createAppointmentBlockAction(
         const d = String(currentCursor.getDate()).padStart(2, '0');
         const dayStr = `${y}-${m}-${d}`;
 
+        const dayStartIso = new Date(`${dayStr}T00:00:00${tzOffset}`).toISOString();
+        const dayEndIso = new Date(`${dayStr}T23:59:59${tzOffset}`).toISOString();
+
         recordsToInsert.push({
           tenant_id: tenantId,
           title: payload.title.trim(),
@@ -1748,14 +1829,16 @@ export async function createAppointmentBlockAction(
           client_id: null,
           service_id: null,
           employee_id: safeEmployeeId,
-          start_time: `${dayStr}T00:00:00.000Z`,
-          end_time: `${dayStr}T23:59:59.000Z`,
+          start_time: dayStartIso,
+          end_time: dayEndIso,
           status: 'confirmed' as AppointmentStatus,
           notes: payload.notes || null,
           price: 0,
           metadata: {
             is_block: true,
             all_day: true,
+            block_date: dayStr,
+            timezone_offset: tzOffset,
             block_mode: 'multi_day',
             block_type: reasonType,
             range_start: startStr,
@@ -1771,6 +1854,9 @@ export async function createAppointmentBlockAction(
       const dayStr = payload.date;
       if (!dayStr) throw new Error('Debe seleccionar la fecha para el día completo.');
 
+      const dayStartIso = new Date(`${dayStr}T00:00:00${tzOffset}`).toISOString();
+      const dayEndIso = new Date(`${dayStr}T23:59:59${tzOffset}`).toISOString();
+
       recordsToInsert.push({
         tenant_id: tenantId,
         title: payload.title.trim(),
@@ -1778,14 +1864,16 @@ export async function createAppointmentBlockAction(
         client_id: null,
         service_id: null,
         employee_id: safeEmployeeId,
-        start_time: `${dayStr}T00:00:00.000Z`,
-        end_time: `${dayStr}T23:59:59.000Z`,
+        start_time: dayStartIso,
+        end_time: dayEndIso,
         status: 'confirmed' as AppointmentStatus,
         notes: payload.notes || null,
         price: 0,
         metadata: {
           is_block: true,
           all_day: true,
+          block_date: dayStr,
+          timezone_offset: tzOffset,
           block_mode: 'full_day',
           block_type: reasonType,
           scope: payload.scope,
@@ -1798,12 +1886,12 @@ export async function createAppointmentBlockAction(
       const startHour = payload.startTime || '09:00';
       const duration = Number(payload.durationMinutes) || 60;
 
-      const startDateTime = new Date(`${dayStr}T${startHour}:00`);
+      const startDateTime = new Date(`${dayStr}T${startHour}:00${tzOffset}`);
       if (isNaN(startDateTime.getTime())) {
         throw new Error('Fecha u hora de bloqueo inválida.');
       }
-      const endDateTime = payload.endTime 
-        ? new Date(`${dayStr}T${payload.endTime}:00`)
+      const endDateTime = payload.endTime
+        ? new Date(`${dayStr}T${payload.endTime}:00${tzOffset}`)
         : new Date(startDateTime.getTime() + duration * 60000);
 
       recordsToInsert.push({
@@ -1821,6 +1909,8 @@ export async function createAppointmentBlockAction(
         metadata: {
           is_block: true,
           all_day: false,
+          block_date: dayStr,
+          timezone_offset: tzOffset,
           block_mode: 'hours',
           block_type: reasonType,
           duration_minutes: duration,
