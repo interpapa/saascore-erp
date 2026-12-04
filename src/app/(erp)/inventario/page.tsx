@@ -717,7 +717,7 @@ export default function InventarioPage() {
       {/* ─────────────────────────────────────────────────────────────
           1. VISTA MÓVIL OPTIMIZADA (0 Ruido, Táctil, Fotos y Pestañas)
          ───────────────────────────────────────────────────────────── */}
-      <div className="block md:hidden">
+      <div data-testid="inventory-mobile-view" className="block md:hidden">
         <InventarioExpress
           items={items}
           tenantId={activeTenant?.id || ''}

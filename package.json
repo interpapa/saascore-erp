@@ -9,7 +9,12 @@
     "lint": "eslint . --fix",
     "test:qa": "npx --yes --offline tsx --env-file=.env.local src/__tests__/synthetic_full_qa.ts",
     "test:runner": "npx --yes --offline tsx --env-file=.env.local src/__tests__/runner.ts",
+    "test:runner:ci": "npx tsx src/__tests__/runner.ts",
     "test:preflight": "npx --yes --offline tsx --env-file=.env.local scripts/preflight_canary_audit.ts",
+    "test:preflight:ci": "npx tsx scripts/preflight_canary_audit.ts",
+    "test:sandbox": "npx --yes --offline tsx --env-file=.env.local scripts/qa_sandbox_transactions.ts",
+    "test:sandbox:ci": "npx tsx scripts/qa_sandbox_transactions.ts",
+    "test:e2e": "playwright test",
     "diagnose": "npx --yes --offline tsx --env-file=.env.local scripts/diagnose_tenant.ts",
     "deploy": "npx vercel --prod --yes"
   },

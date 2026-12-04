@@ -100,6 +100,15 @@
   - La deuda canónica de clientes vive en `entities.metadata.total_debt`, sincronizada idempotente con `debt_synced_amount` y propagada vía Supabase Realtime + `BroadcastChannel('rendo_entities_sync')`.
   - Mantener polling de respaldo silencioso en **15 minutos (`900000ms`)** apoyado en Realtime para evitar parpadeos y egress innecesario.
 
+### 3.5 "Despliegues sin compuerta CI, `ignoreBuildErrors: true` y E2E con tokens falsos en `localStorage`"
+* **El Error (2026-12-04):**
+  1. `next.config.ts` mantenía `typescript: { ignoreBuildErrors: true }`, ocultando una llamada huérfana `setDoctorServices(...)` en `ginecologia/page.tsx:491` que abortaba la carga de citas cuando había médicos activos.
+  2. `.github/workflows/deploy.yml` solo corría `npm run build` sin `tsc`, sin `runner.ts`, sin `preflight` y sin Playwright.
+  3. Los tests `e2e/` inyectaban `admin@rendo.com` + `mock-jwt-token-e2e` en `localStorage`, incompatible con `sessionStorage` y `authResolver.ts` Zero-Trust.
+* **Regla Preventiva:**
+  - Mantener `typescript.ignoreBuildErrors: false` y compuerta bloqueante `.github/workflows/qa-gate.yml` (`tsc`, `runner.ts`, `preflight`, `test:sandbox`, `build` + escaneo `.next/static`, y Playwright real).
+  - Toda prueba E2E real usa el Sandbox aislado **`QA-AUTO`** (`e2e/helpers/seed_qa_tenant.ts`), sesión real `@supabase/ssr` y listener de observabilidad cero-errores (`e2e/fixtures/observability.ts`).
+
 ---
 
 ## ⚡ CATEGORÍA 4: PROTOCOLO DE APRENDIZAJE VIVO (CÓMO REGISTRAR UN NUEVO ERROR)

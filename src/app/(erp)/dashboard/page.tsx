@@ -312,7 +312,7 @@ export default function LauncherPage() {
             <span className="text-3xl font-black text-foreground">Rendo OS</span>
           </h1>
           <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-            <p className="text-sm text-slate-500 font-medium font-sans">
+            <p data-testid="dashboard-tenant-name" className="text-sm text-slate-500 font-medium font-sans">
               {currentTenant?.name || 'Configurando tu empresa...'}
             </p>
             <TenantSwitcher />

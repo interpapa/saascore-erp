@@ -1,32 +1,94 @@
-name: Deploy to Vercel
+name: Deploy Production (Vercel + Smoke + Auto-Rollback)
+
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      rollback_only:
+        description: 'Ejecutar solo Rollback instantáneo al despliegue anterior sano'
+        required: false
+        default: 'false'
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://nurbajgedeltcvgljsmg.supabase.co' }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MjUzNjgsImV4cCI6MjEwNDIwMTM2OH0.znxIyz6E3EoPCd_XBVW2FF_Ym0sR355itlJzWbyxIOM' }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
     steps:
-      - uses: actions/checkout@v3
-      - name: Setup Node
-        uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
+
+      - name: Manual Instant Rollback (Vercel CLI)
+        if: ${{ github.event.inputs.rollback_only == 'true' && env.VERCEL_TOKEN != '' }}
+        run: npx vercel rollback --yes --token "${{ secrets.VERCEL_TOKEN }}"
+
+      - name: Setup Node 20
+        if: ${{ github.event.inputs.rollback_only != 'true' }}
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
+
       - name: Install dependencies
+        if: ${{ github.event.inputs.rollback_only != 'true' }}
         run: npm ci
-      - name: Build
-        run: npm run build
-        env:
-          SUPABASE_SERVICE_ROLE_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODYyNTM2OCwiZXhwIjoyMTA0MjAxMzY4fQ.PSleumsr59zY6GSsnRKy0ha0yqdYn11GkYV5vBnunCc"
-          NEXT_PUBLIC_SUPABASE_URL: "https://nurbajgedeltcvgljsmg.supabase.co"
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MjUzNjgsImV4cCI6MjEwNDIwMTM2OH0.znxIyz6E3EoPCd_XBVW2FF_Ym0sR355itlJzWbyxIOM"
-      - name: Deploy to Vercel
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - name: Pre-Deploy Strict Check (tsc + 20 suites)
+        if: ${{ github.event.inputs.rollback_only != 'true' }}
         run: |
-          npx vercel --prod --yes --token ${{ secrets.VERCEL_TOKEN }} \
-            --build-env SUPABASE_SERVICE_ROLE_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODYyNTM2OCwiZXhwIjoyMTA0MjAxMzY4fQ.PSleumsr59zY6GSsnRKy0ha0yqdYn11GkYV5vBnunCc" \
-            --build-env NEXT_PUBLIC_SUPABASE_URL="https://nurbajgedeltcvgljsmg.supabase.co" \
-            --build-env NEXT_PUBLIC_SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MjUzNjgsImV4cCI6MjEwNDIwMTM2OH0.znxIyz6E3EoPCd_XBVW2FF_Ym0sR355itlJzWbyxIOM" \
-            --env SUPABASE_SERVICE_ROLE_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODYyNTM2OCwiZXhwIjoyMTA0MjAxMzY4fQ.PSleumsr59zY6GSsnRKy0ha0yqdYn11GkYV5vBnunCc" \
-            --env NEXT_PUBLIC_SUPABASE_URL="https://nurbajgedeltcvgljsmg.supabase.co" \
-            --env NEXT_PUBLIC_SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MjUzNjgsImV4cCI6MjEwNDIwMTM2OH0.znxIyz6E3EoPCd_XBVW2FF_Ym0sR355itlJzWbyxIOM"
+          npx tsc --noEmit
+          npm run test:runner:ci
+
+      - name: Build & Bundle Secret Scan
+        if: ${{ github.event.inputs.rollback_only != 'true' }}
+        run: |
+          npx next build --webpack
+          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|InJvbGUiOiJzZXJ2aWNlX3JvbGUi|service_role" .next/static/ 2>/dev/null; then
+            echo "CRITICAL: service_role detected in client bundle!"
+            exit 1
+          fi
+
+      - name: Deploy to Vercel Production
+        if: ${{ github.event.inputs.rollback_only != 'true' && env.VERCEL_TOKEN != '' }}
+        id: vercel_deploy
+        run: |
+          if [ -n "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" ]; then
+            DEPLOY_URL=$(npx vercel --prod --yes --token "${{ secrets.VERCEL_TOKEN }}" \
+              --build-env NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
+              --build-env NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+              --env SUPABASE_SERVICE_ROLE_KEY="$SUPABASE_SERVICE_ROLE_KEY" \
+              --env NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
+              --env NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" | tail -n 1)
+          else
+            DEPLOY_URL=$(npx vercel --prod --yes --token "${{ secrets.VERCEL_TOKEN }}" | tail -n 1)
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Post-Deploy Smoke Test (Liveness + /login)
+        if: ${{ github.event.inputs.rollback_only != 'true' && steps.vercel_deploy.outputs.url != '' }}
+        id: smoke
+        run: |
+          TARGET="${{ vars.PRODUCTION_URL || steps.vercel_deploy.outputs.url }}"
+          echo "Testing production target: $TARGET"
+          for i in 1 2 3 4 5; do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" "$TARGET/api/telemetry/health?pingOnly=true")
+            LOGIN_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$TARGET/login")
+            if [ "$CODE" = "200" ] && [ "$LOGIN_CODE" = "200" ]; then
+              echo "Smoke test passed (health=200, login=200)"
+              exit 0
+            fi
+            echo "Attempt $i: health=$CODE login=$LOGIN_CODE - retrying in 5s..."
+            sleep 5
+          done
+          echo "Smoke test FAILED after 5 retries."
+          exit 1
+
+      - name: Auto-Rollback on Post-Deploy Smoke Failure
+        if: ${{ failure() && github.event.inputs.rollback_only != 'true' && steps.vercel_deploy.outputs.url != '' && env.VERCEL_TOKEN != '' }}
+        run: |
+          echo "Triggering automatic rollback due to failed smoke test..."
+          npx vercel rollback --yes --token "${{ secrets.VERCEL_TOKEN }}"

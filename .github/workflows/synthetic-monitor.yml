@@ -1,0 +1,51 @@
+name: Synthetic Uptime & Canary Monitor
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  synthetic_check:
+    runs-on: ubuntu-latest
+    if: ${{ vars.PRODUCTION_URL != '' || secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://nurbajgedeltcvgljsmg.supabase.co' }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MjUzNjgsImV4cCI6MjEwNDIwMTM2OH0.znxIyz6E3EoPCd_XBVW2FF_Ym0sR355itlJzWbyxIOM' }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Check Production Liveness
+        if: ${{ vars.PRODUCTION_URL != '' }}
+        run: |
+          URL="${{ vars.PRODUCTION_URL }}/api/telemetry/health?pingOnly=true"
+          for attempt in 1 2; do
+            RESP=$(curl -s -w "\n%{http_code}" "$URL")
+            CODE=$(echo "$RESP" | tail -n 1)
+            BODY=$(echo "$RESP" | sed '$d')
+            echo "Attempt $attempt -> HTTP $CODE | $BODY"
+            if [ "$CODE" = "200" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+
+      - name: Run Read-Only Infrastructure Canary
+        if: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
+        run: |
+          npm ci --ignore-scripts
+          npm run test:preflight:ci
+
+      - name: Notify Webhook on Failure
+        if: ${{ failure() && secrets.ALERT_WEBHOOK_URL != '' }}
+        run: |
+          curl -X POST -H "Content-Type: application/json" \
+            -d "{\"text\":\"🚨 ALERTA RENDO ERP: Falló el monitor sintético (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})\"}" \
+            "${{ secrets.ALERT_WEBHOOK_URL }}"

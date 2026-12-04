@@ -1,0 +1,86 @@
+name: QA Gate (Zero-Touch Validation)
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: qa-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qa_gate:
+    name: TypeScript + 20 Suites + Build + E2E
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://nurbajgedeltcvgljsmg.supabase.co' }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51cmJhamdlZGVsdGN2Z2xqc21nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2MjUzNjgsImV4cCI6MjEwNDIwMTM2OH0.znxIyz6E3EoPCd_XBVW2FF_Ym0sR355itlJzWbyxIOM' }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      E2E_SUPERADMIN_EMAIL: ${{ secrets.E2E_SUPERADMIN_EMAIL }}
+      E2E_SUPERADMIN_PASSWORD: ${{ secrets.E2E_SUPERADMIN_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Gate 1 - Strict TypeScript Check
+        run: npx tsc --noEmit
+
+      - name: Gate 2 - Master 20 Logic & Security Suites
+        run: npm run test:runner:ci
+
+      - name: Gate 3 - Canary Audit (Supabase Live Read-Only)
+        if: ${{ env.SUPABASE_SERVICE_ROLE_KEY != '' }}
+        run: npm run test:preflight:ci
+
+      - name: Gate 4 - Transactional Sandbox E2E (QA-AUTO)
+        if: ${{ env.SUPABASE_SERVICE_ROLE_KEY != '' }}
+        run: npm run test:sandbox:ci
+
+      - name: Cache Playwright browsers
+        if: ${{ env.SUPABASE_SERVICE_ROLE_KEY != '' }}
+        uses: actions/cache@v4
+        id: pw-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Gate 5 - Production Build & Bundle Secret Scan
+        run: |
+          npx next build --webpack
+          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|InJvbGUiOiJzZXJ2aWNlX3JvbGUi|service_role" .next/static/ 2>/dev/null; then
+            echo "ERROR: Secret leakage detected in browser static bundle!"
+            exit 1
+          fi
+          echo "Bundle security check passed (0 service_role leaks)."
+
+      - name: Install Playwright Chromium
+        if: ${{ env.SUPABASE_SERVICE_ROLE_KEY != '' && steps.pw-cache.outputs.cache-hit != 'true' }}
+        run: npx playwright install --with-deps chromium
+
+      - name: Ensure Playwright system deps on cache hit
+        if: ${{ env.SUPABASE_SERVICE_ROLE_KEY != '' && steps.pw-cache.outputs.cache-hit == 'true' }}
+        run: npx playwright install-deps chromium
+
+      - name: Gate 6 - Playwright Real Browser E2E (Desktop + Mobile)
+        if: ${{ env.SUPABASE_SERVICE_ROLE_KEY != '' }}
+        run: npx playwright test
+
+      - name: Upload Playwright Failure Report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

@@ -1,87 +1,56 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/observability';
 
-const mockERPStoreState = JSON.stringify({
-  state: {
-    session: {
-      userEmail: 'cajero_pro@rendo.com',
-      role: 'owner',
-      tenantId: 'demo-tenant-e2e',
-      token: 'mock-jwt-token-e2e',
-      expiresAt: Date.now() + 86400000,
-    },
-    currentTenant: {
-      id: 'demo-tenant-e2e',
-      name: 'Rendo High Load Testing Store',
-      blocked: false,
-      active_modules: ['caja', 'inventario', 'catalogo', 'clientes', 'contabilidad', 'admin'],
-      metadata: { currency: 'USD', symbol: '$' }
-    },
-    hasHydrated: true,
-  },
-  version: 0,
-});
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript((mockState) => {
-    window.localStorage.setItem('Rendo-erp-storage', mockState);
-  }, mockERPStoreState);
-});
-
-test.describe('Chaos Monkey & Stress Testing UI', () => {
-  test('Ráfaga de clics rápidos y apertura/cierre repetido de modales sin congelar la app', async ({ page }) => {
+test.describe('Chaos Monkey & Stress Testing UI (Sesión Real)', () => {
+  test('Ráfaga de apertura/cierre repetido de modal bancario en /caja sin congelar la app', async ({ page }) => {
     await page.goto('/caja');
-    await expect(page).toHaveURL(/.*caja/);
+    await page.waitForLoadState('networkidle');
 
-    // 1. Simulación Chaos Monkey: Clics rápidos a modales de cabecera
-    const bankBtn = page.getByRole('button', { name: /Cuentas & Pago Móvil/i });
-    if (await bankBtn.isVisible()) {
-      // Abrir y cerrar 3 veces seguidas a alta velocidad
-      for (let i = 0; i < 3; i++) {
-        await bankBtn.click();
-        const closeBtn = page.locator('button:has(svg.lucide-x)').or(page.getByRole('button', { name: '✕' })).first();
-        if (await closeBtn.isVisible()) {
-          await closeBtn.click();
-        }
-      }
+    const bankBtn = page.getByTestId('pos-bank-accounts-btn');
+    await expect(bankBtn).toBeVisible({ timeout: 15000 });
+
+    for (let i = 0; i < 4; i++) {
+      await bankBtn.click();
+      await expect(page.getByTestId('pos-bank-accounts-modal')).toBeVisible();
+      const closeBtn = page.getByTestId('pos-bank-accounts-modal').locator('button').first();
+      await closeBtn.click();
+      await expect(page.getByTestId('pos-bank-accounts-modal')).toHaveCount(0);
     }
 
-    // 2. Verificar que la aplicación sigue respondiendo y no se rompió la interfaz
     await expect(page.getByText(/Punto de Venta \(Caja\)/i).first()).toBeVisible();
-    await expect(page.getByText(/BCV:/i).first()).toBeVisible();
   });
 
-  test('Simulación de red inestable (Slow 3G) y navegación resiliente', async ({ page, context }) => {
-    // Emular red 3G lenta (500ms de latencia)
-    await page.route('**/*', async (route) => {
-      // Dejar pasar recursos locales pero añadir retardo controlado
+  test('Simulación de red inestable (latencia real de 300ms) en /inventario sin crash', async ({ page }) => {
+    await page.route('**/api/**', async (route) => {
+      await new Promise((r) => setTimeout(r, 300));
       await route.continue();
     });
 
     await page.goto('/inventario');
+    await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/.*inventario/);
-    await expect(page.getByRole('heading', { name: /Inventario de Mercancías/i })).toBeVisible();
+    await expect(page.getByText(/QA-AUTO-Resina Dental Kit/i).filter({ visible: true }).first()).toBeVisible({ timeout: 15000 });
   });
 
-  test('Fuzzing de búsqueda en Clientes CRM con inyección de caracteres especiales', async ({ page }) => {
+  test('Fuzzing hostil y anti-XSS en buscador de /clientes', async ({ page }) => {
     await page.goto('/clientes');
-    await expect(page).toHaveURL(/.*clientes/);
+    await page.waitForLoadState('networkidle');
 
-    const searchInput = page.getByRole('textbox', { name: /Buscar por cédula/i }).or(page.locator('input[placeholder*="Buscar"]'));
-    await expect(searchInput).toBeVisible();
+    const searchInput = page.locator('input[placeholder*="Buscar"]').first();
+    await expect(searchInput).toBeVisible({ timeout: 15000 });
 
-    // Inyectar cadenas agresivas en el buscador
     const hostileQueries = [
-      "<script>alert(1)</script>",
+      '<script>alert(1)</script>',
       "'; DROP TABLE clients; --",
-      "🔥🚀💈✨🎉",
-      "V-99999999999999999999999999999999"
+      '🔥🚀💈✨🎉',
+      'V-99999999999999999999999999999999',
     ];
 
     for (const q of hostileQueries) {
       await searchInput.fill(q);
-      await page.waitForTimeout(100); // 100ms debounce
-      // La página no debe crashear, debe permanecer activa
-      await expect(searchInput).toBeVisible();
+      await page.waitForTimeout(100);
     }
+
+    await searchInput.fill('');
+    await expect(page.getByText('QA-AUTO-Cliente Contado').first()).toBeVisible();
   });
 });

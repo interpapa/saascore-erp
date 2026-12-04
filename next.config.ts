@@ -16,7 +16,7 @@ const resolvedAnon = (!rawAnon || rawAnon.includes('acyvim') || rawAnon.includes
 
 const nextConfig: NextConfig = {
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   env: {
     NEXT_PUBLIC_SUPABASE_URL: resolvedUrl,

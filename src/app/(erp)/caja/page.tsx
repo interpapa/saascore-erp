@@ -1340,6 +1340,7 @@ function CajaPageContent() {
           {/* Cuentas Bancarias */}
           <button
             type="button"
+            data-testid="pos-bank-accounts-btn"
             onClick={() => setIsBankModalOpen(true)}
             className="px-3 py-2 rounded-xl border border-border bg-background hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground text-xs font-bold transition-all flex items-center gap-1.5 btn-haptic"
             title="Ver Cuentas Bancarias y Pago Móvil"
@@ -3498,7 +3499,10 @@ function CajaPageContent() {
           3. MODAL DE CUENTAS BANCARIAS & PAGO MÓVIL
          ───────────────────────────────────────────────────────────── */}
       {isBankModalOpen && (
-        <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div
+          data-testid="pos-bank-accounts-modal"
+          className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+        >
           <div className="bg-card border border-border rounded-3xl w-full max-w-lg shadow-2xl p-6 space-y-4 my-auto animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2.5">

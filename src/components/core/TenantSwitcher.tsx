@@ -154,6 +154,7 @@ export function TenantSwitcher({ variant = 'header', className = '' }: TenantSwi
     <div className={`relative inline-block ${className}`} ref={dropdownRef}>
       <button
         type="button"
+        data-testid="tenant-switcher-trigger"
         onClick={() => setIsOpen(!isOpen)}
         className={`flex items-center gap-2 rounded-full text-xs font-bold transition-all border shadow-xs btn-haptic ${
           isInline
@@ -170,7 +171,10 @@ export function TenantSwitcher({ variant = 'header', className = '' }: TenantSwi
         />
         <span className="max-w-[140px] truncate">{displayName}</span>
         {impersonatedTenant && (
-          <span className="text-[9px] bg-amber-500/20 text-amber-800 dark:text-amber-200 px-1.5 py-0.2 rounded-full font-black uppercase tracking-wider">
+          <span
+            data-testid="tenant-switcher-support-badge"
+            className="text-[9px] bg-amber-500/20 text-amber-800 dark:text-amber-200 px-1.5 py-0.2 rounded-full font-black uppercase tracking-wider"
+          >
             Soporte
           </span>
         )}
@@ -181,7 +185,10 @@ export function TenantSwitcher({ variant = 'header', className = '' }: TenantSwi
       </button>
 
       {isOpen && (
-        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 bg-card border border-border rounded-2xl shadow-2xl p-2 z-50 animate-in zoom-in-95 duration-150">
+        <div
+          data-testid="tenant-switcher-menu"
+          className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 bg-card border border-border rounded-2xl shadow-2xl p-2 z-50 animate-in zoom-in-95 duration-150"
+        >
           <div className="px-3 py-2 border-b border-border mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-black uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <Sparkles size={12} className="text-primary" />
@@ -230,6 +237,7 @@ export function TenantSwitcher({ variant = 'header', className = '' }: TenantSwi
             <div className="mt-2 pt-2 border-t border-border">
               <button
                 type="button"
+                data-testid="tenant-switcher-exit-support"
                 onClick={handleResetToOwn}
                 className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors flex items-center gap-2"
               >

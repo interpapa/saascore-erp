@@ -268,6 +268,7 @@ export function MobileDock() {
     <>
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-sm md:hidden pointer-events-none animate-in fade-in slide-in-from-bottom-2 duration-300">
         <nav 
+          data-testid="mobile-dock"
           aria-label="Navegación Móvil Rápida"
           className="pointer-events-auto flex items-center justify-around px-2 py-2 bg-card/95 dark:bg-slate-900/95 border border-border/80 rounded-[26px] shadow-2xl shadow-black/20 backdrop-blur-xl transition-all duration-300"
         >

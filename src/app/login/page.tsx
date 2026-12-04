@@ -277,6 +277,7 @@ export default function LoginPage() {
 
             <Input
               name="email"
+              data-testid="login-email-input"
               type="text"
               inputMode="email"
               autoCapitalize="none"
@@ -294,6 +295,7 @@ export default function LoginPage() {
 
             <Input
               name="password"
+              data-testid="login-password-input"
               type="password"
               label="Contraseña"
               placeholder="••••••••"
@@ -306,6 +308,7 @@ export default function LoginPage() {
 
             <Button
               type="submit"
+              data-testid="login-submit-btn"
               className="w-full mt-2 font-bold py-2.5 rounded-xl shadow-md transition-all active:scale-[0.98]"
               size="lg"
               isLoading={isLoading}

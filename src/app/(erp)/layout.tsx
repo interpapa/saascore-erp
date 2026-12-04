@@ -38,8 +38,7 @@ const routeToModuleId: Record<string, string> = {
   '/barberia': 'barberia',
   '/grooming': 'grooming',
   '/suscripciones': 'suscripciones',
-  '/produccion': 'produccion',
-  '/apps': 'apps'
+  '/produccion': 'produccion'
 };
 
 export default function ERPLayout({
@@ -137,7 +136,7 @@ export default function ERPLayout({
 
       <div className="relative z-10 flex flex-col min-h-screen min-w-0 max-w-full">
         {isSuper && impersonatedTenant && (
-          <div className="bg-gradient-to-r from-amber-600 via-rose-600 to-indigo-600 text-white text-xs py-2 px-4 sticky top-0 z-50 flex items-center justify-between shadow-lg">
+          <div data-testid="support-mode-banner" className="bg-gradient-to-r from-amber-600 via-rose-600 to-indigo-600 text-white text-xs py-2 px-4 sticky top-0 z-50 flex items-center justify-between shadow-lg">
             <div className="flex items-center gap-2 font-bold truncate">
               <Eye size={15} className="animate-pulse shrink-0" />
               <span>MODO SOPORTE ACTIVO (Modo Dios):</span>
@@ -146,6 +145,7 @@ export default function ERPLayout({
               </span>
             </div>
             <button
+              data-testid="support-mode-exit-btn"
               onClick={() => {
                 stopImpersonation();
                 router.push('/admin');
