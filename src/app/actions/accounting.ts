@@ -149,6 +149,8 @@ export async function getJournalEntriesAction(
     }
     if (!tenantId) return { success: true, data: [] };
 
+    const resolvedFilter = resolveFiscalPeriodBounds(filter);
+
     // 1. Primary Attempt: Query 'journal_entries' joined with 'journal_entry_lines'
     let query = supabaseAdmin
       .from('journal_entries')
@@ -156,11 +158,11 @@ export async function getJournalEntriesAction(
       .eq('tenant_id', tenantId)
       .order('entry_date', { ascending: false });
 
-    if (filter?.startDate) {
-      query = query.gte('entry_date', filter.startDate);
+    if (resolvedFilter?.startDate) {
+      query = query.gte('entry_date', resolvedFilter.startDate);
     }
-    if (filter?.endDate) {
-      query = query.lte('entry_date', filter.endDate);
+    if (resolvedFilter?.endDate) {
+      query = query.lte('entry_date', `${resolvedFilter.endDate}T23:59:59.999Z`);
     }
 
     const { data: dbEntries, error } = await query;
@@ -212,8 +214,8 @@ export async function getJournalEntriesAction(
         .eq('tenant_id', tenantId)
         .order('created_at', { ascending: false });
 
-      if (filter?.startDate) docQuery = docQuery.gte('created_at', filter.startDate);
-      if (filter?.endDate) docQuery = docQuery.lte('created_at', filter.endDate);
+      if (resolvedFilter?.startDate) docQuery = docQuery.gte('created_at', resolvedFilter.startDate);
+      if (resolvedFilter?.endDate) docQuery = docQuery.lte('created_at', `${resolvedFilter.endDate}T23:59:59.999Z`);
 
       const { data: docs } = await docQuery;
 
@@ -244,8 +246,9 @@ export async function getJournalEntriesAction(
       let entryIdx = 1;
 
       (docs || []).forEach((doc: any) => {
-        // Ignorar cotizaciones y citas que no representan movimientos financieros reales
-        if (doc.type === 'quote' || doc.type === 'appointment' || doc.type === 'work_order') return;
+        if (doc.deleted_at) return;
+        // Ignorar cotizaciones, citas, órdenes operativas, suscripciones y comprobantes que no son asientos de mayor
+        if (['quote', 'appointment', 'work_order', 'production_order', 'subscription', 'payroll_slip'].includes(doc.type)) return;
 
         // Normalización Multimoneda a Moneda Base Funcional NIIF (USD):
         const docRate = Number(doc.metadata?.exchange_rate || 0);
@@ -269,7 +272,7 @@ export async function getJournalEntriesAction(
         let docMethodLabel = '';
         let linkedInvoice: any = null;
 
-        if (doc.type === 'journal_entry' && Array.isArray(doc.metadata?.journal_lines) && doc.metadata.journal_lines.length > 0) {
+        if ((doc.type === 'journal_entry' || doc.metadata?.actual_type === 'journal_entry') && Array.isArray(doc.metadata?.journal_lines) && doc.metadata.journal_lines.length > 0) {
           linkedInvoice = invoiceDocMap.get(doc.metadata?.source_document_id) || invoiceNumMap.get(doc.metadata?.source_document_ref);
           const rawMethod = doc.metadata?.payment_method || linkedInvoice?.metadata?.payment_method || '';
           const rawBank = doc.metadata?.bank_name || linkedInvoice?.metadata?.bank_name || '';
@@ -403,8 +406,8 @@ export async function getJournalEntriesAction(
           });
           if (tax > 0) {
             lines.push({
-              account_code: '2.1.02.01',
-              account_name: 'Débito Fiscal IVA por Pagar',
+              account_code: '1.1.04.01',
+              account_name: 'IVA Crédito Fiscal (Compras y Gastos)',
               debit: tax,
               credit: 0,
               description: `IVA Crédito Fiscal ${doc.document_number}`,
@@ -523,8 +526,33 @@ export async function getTrialBalanceAction(
       });
     });
 
-    const rows: TrialBalanceRow[] = DEFAULT_CHART_OF_ACCOUNTS.map((node) => {
-      const totals = accountTotals.get(node.code) || { debit: 0, credit: 0 };
+    const chartCodes = new Set(DEFAULT_CHART_OF_ACCOUNTS.map((n) => n.code));
+    const extraNodes = Array.from(accountTotals.keys())
+      .filter((code) => !chartCodes.has(code))
+      .map((code) => ({
+        code,
+        name: `Cuenta Auxiliar ${code}`,
+        type: (code.startsWith('1') ? 'asset' : code.startsWith('2') ? 'liability' : code.startsWith('4') ? 'revenue' : code.startsWith('5') ? 'expense' : 'equity') as 'asset' | 'liability' | 'equity' | 'revenue' | 'expense',
+        level: code.split('.').length,
+        isHeader: false,
+      }));
+
+    const allNodes = [...DEFAULT_CHART_OF_ACCOUNTS, ...extraNodes];
+
+    // Rollup jerárquico para rubros (isHeader: true) + saldos netos en cuentas imputables
+    const rows: TrialBalanceRow[] = allNodes.map((node) => {
+      let totals = accountTotals.get(node.code) || { debit: 0, credit: 0 };
+      if (node.isHeader) {
+        totals = { debit: 0, credit: 0 };
+        const prefix = `${node.code}.`;
+        accountTotals.forEach((vals, code) => {
+          if (code.startsWith(prefix)) {
+            totals.debit += vals.debit;
+            totals.credit += vals.credit;
+          }
+        });
+      }
+
       const periodDebit = Math.round(totals.debit * 100) / 100;
       const periodCredit = Math.round(totals.credit * 100) / 100;
 
@@ -532,11 +560,11 @@ export async function getTrialBalanceAction(
       let finalCredit = 0;
 
       if (node.type === 'asset' || node.type === 'expense') {
-        const net = periodDebit - periodCredit;
+        const net = Math.round((periodDebit - periodCredit) * 100) / 100;
         if (net >= 0) finalDebit = net;
         else finalCredit = Math.abs(net);
       } else {
-        const net = periodCredit - periodDebit;
+        const net = Math.round((periodCredit - periodDebit) * 100) / 100;
         if (net >= 0) finalCredit = net;
         else finalDebit = Math.abs(net);
       }
@@ -626,13 +654,13 @@ export async function getIncomeStatementAction(
           otherRows.push({ code: row.account_code, name: row.account_name, amount: amt });
           totalOtherIncomeExpenses += amt;
         }
-      } else if (row.account_code.startsWith('5.1')) {
+      } else if (row.account_code === '5.1' || row.account_code.startsWith('5.1.')) {
         const amt = row.final_debit - row.final_credit;
         if (amt !== 0) {
           costRows.push({ code: row.account_code, name: row.account_name, amount: amt });
           totalCostOfSales += amt;
         }
-      } else if (row.account_code.startsWith('5.2')) {
+      } else if (row.account_code.startsWith('5.2') || row.account_code.startsWith('5.3')) {
         const amt = row.final_debit - row.final_credit;
         if (amt !== 0) {
           expenseRows.push({ code: row.account_code, name: row.account_name, amount: amt });
@@ -732,4 +760,41 @@ function filterEntries(list: JournalEntry[], filter?: FiscalPeriodFilter): Journ
     if (filter.status && filter.status !== 'all' && e.status !== filter.status) return false;
     return true;
   });
+}
+
+function resolveFiscalPeriodBounds(filter?: FiscalPeriodFilter | null): FiscalPeriodFilter | undefined | null {
+  if (!filter) return filter;
+  if (filter.startDate || filter.endDate) return filter;
+
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+
+  if (filter.preset === 'this_month') {
+    const start = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    const lastDay = new Date(y, m + 1, 0).getDate();
+    const end = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    return { ...filter, startDate: start, endDate: end };
+  }
+  if (filter.preset === 'last_month') {
+    const prev = new Date(y, m - 1, 1);
+    const py = prev.getFullYear();
+    const pm = prev.getMonth();
+    const start = `${py}-${String(pm + 1).padStart(2, '0')}-01`;
+    const lastDay = new Date(py, pm + 1, 0).getDate();
+    const end = `${py}-${String(pm + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    return { ...filter, startDate: start, endDate: end };
+  }
+  if (filter.preset === 'this_quarter') {
+    const qStartMonth = Math.floor(m / 3) * 3;
+    const start = `${y}-${String(qStartMonth + 1).padStart(2, '0')}-01`;
+    const lastDay = new Date(y, qStartMonth + 3, 0).getDate();
+    const end = `${y}-${String(qStartMonth + 3).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    return { ...filter, startDate: start, endDate: end };
+  }
+  if (filter.preset === 'this_year') {
+    return { ...filter, startDate: `${y}-01-01`, endDate: `${y}-12-31` };
+  }
+
+  return filter;
 }

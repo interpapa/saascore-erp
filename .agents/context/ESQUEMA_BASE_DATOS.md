@@ -119,15 +119,14 @@
 ### 7. `journal_entries` & `journal_entry_lines` (Libro Mayor NIIF)
 * **`journal_entries`**: Encabezado del asiento contable (`entry_date`, `description`, `total_debit`, `total_credit`).
 * **`journal_entry_lines`**: Líneas de doble partida (`account_code`, `account_name`, `debit`, `credit`, `description`).
-* **Cuentas Principales:**
-  - `1.1.01.01`: Caja Principal - Efectivo ($ USD)
-  - `1.1.01.02`: Bancos - Transferencias / Pago Móvil (Bs / $)
-  - `1.1.02.01`: Cuentas por Cobrar Comerciales (Crédito)
-  - `1.1.03.01`: Anticipo de Impuestos - Retención IVA por Compensar (Activo)
-  - `1.1.03.02`: Anticipo de Impuestos - Retención ISLR por Compensar (Activo)
-  - `2.1.02.01`: Débito Fiscal IVA por Pagar
-  - `2.1.02.02`: Débito Fiscal IGTF por Pagar (3%)
-  - `4.1.01`: Ingresos por Ventas de Mercancías / Servicios
+* **Cuentas Principales (`chartOfAccounts.ts`):**
+  - `1.1.01.01–07`: Caja Efectivo USD/Bs, Bancos Nacionales, Zelle USD, Binance/USDT, Caja Chica, Fondos POS en Tránsito
+  - `1.1.02.01–09`: Clientes Comerciales (AR), Pacientes/Seguros, Empleados y (-) Provisión NIIF 9
+  - `1.1.03.01–09`: Inventarios (Mercancías, Materias Primas, Insumos Clínicos, MRP en Proceso/Terminados)
+  - `1.1.04.01–06`: IVA Crédito Fiscal, Retenciones IVA por Compensar (`1.1.04.02`), Retenciones ISLR por Compensar (`1.1.04.03`), Anticipos
+  - `1.2.01–02`: Propiedad, Planta y Equipo, Intangibles y Depreciación/Amortización Acumulada
+  - `2.1.01–04 / 2.2`: Proveedores (AP), Honorarios por Pagar, IVA Débito (`2.1.02.01`), IGTF 3% (`2.1.02.03`), Retenciones por Enterar, Nómina/LOTTT (`2.1.03`)
+  - `3.x / 4.x / 5.x / 6.x`: Patrimonio, Ingresos + Contracuentas (`4.1.09`), Costos Directos (`5.1`), Gastos Operativos (`5.2`), Financieros/POS/Faltantes (`5.3`) y Cierre (`6.x`)
 
 ---
 

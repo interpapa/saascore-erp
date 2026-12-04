@@ -696,15 +696,15 @@ export async function closeCashSessionAction(
               credit: 0
             },
             {
-              account_code: '4.2.01',
-              account_name: 'Otros Ingresos - Sobrante de Caja POS',
+              account_code: '4.2.02',
+              account_name: 'Sobrantes de Caja POS',
               debit: 0,
               credit: absDiff
             }
           ] : [
             {
-              account_code: '5.2.01',
-              account_name: 'Otros Gastos - Faltante de Caja POS',
+              account_code: '5.3.04',
+              account_name: 'Faltantes de Caja POS y Pérdidas Operativas',
               debit: absDiff,
               credit: 0
             },
@@ -908,8 +908,8 @@ export async function voidSaleAction(
 
         const extornoLines = [
           {
-            account_code: '4.1.01',
-            account_name: 'Devoluciones y Anulaciones en Ventas',
+            account_code: '4.1.09',
+            account_name: '(-) Devoluciones, Rebajas y Descuentos en Ventas',
             debit: invSubtotal,
             credit: 0
           }

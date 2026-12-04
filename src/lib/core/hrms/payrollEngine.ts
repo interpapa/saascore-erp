@@ -65,9 +65,9 @@ export async function processPayroll(
       tenant_id: payload.tenantId,
       description: `Nómina de Personal ${payrollNumber} (${payload.periodName})`,
       lines: [
-        { account_code: '5.2.01', account_name: 'Sueldos y Salarios (Gasto)', debit: totalGross, credit: 0 },
-        { account_code: '2.1.02.01', account_name: 'Retenciones Fiscales por Pagar', debit: 0, credit: totalDeductions },
-        { account_code: '1.1.01.02', account_name: 'Bancos / Pasivo Laboral por Pagar', debit: 0, credit: totalNet },
+        { account_code: '5.2.01', account_name: 'Sueldos, Salarios y Nómina Base', debit: totalGross, credit: 0 },
+        { account_code: '2.1.03.02', account_name: 'Aportes y Retenciones Parafiscales por Pagar (IVSS / FAOV / INCES / RPE)', debit: 0, credit: totalDeductions },
+        { account_code: '2.1.03.01', account_name: 'Sueldos, Salarios y Comisiones por Pagar', debit: 0, credit: totalNet },
       ],
     });
 

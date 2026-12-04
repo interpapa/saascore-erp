@@ -105,14 +105,13 @@ export function MobileBankingFeed({
     }
   };
 
-  // Extraer saldos de cuentas de efectivo y bancos del Balance de Comprobación
+  // Extraer saldos únicamente de cuentas líquidas de Efectivo y Bancos (1.1.01.*), sin mezclar CxC ni Inventario
   const bankAccounts = useMemo(() => {
-    // Buscar cuentas de nivel 1.1 o caja/banco
     const cashAndBankRows = trialBalance.filter((r) => 
-      r.account_code.startsWith('11') || 
-      r.account_code.startsWith('1.1') ||
-      r.account_name.toLowerCase().includes('caja') ||
-      r.account_name.toLowerCase().includes('banco')
+      !r.isHeader && (
+        r.account_code.startsWith('1.1.01.') ||
+        r.account_code === '1.1.01'
+      )
     );
 
     if (cashAndBankRows.length === 0) {

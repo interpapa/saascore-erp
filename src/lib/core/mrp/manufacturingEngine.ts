@@ -78,8 +78,8 @@ export async function processManufacturingOrder(
       tenant_id: payload.tenantId,
       description: `Asiento de Fabricación ${moNumber} (${payload.productionQuantity} unidades de ${payload.bom.finishedGoodName})`,
       lines: [
-        { account_code: '1.1.03.01', account_name: 'Inventario Producto Terminado', debit: explosion.totalProductionCost, credit: 0 },
-        { account_code: '1.1.03.02', account_name: 'Inventario Materias Primas', debit: 0, credit: explosion.totalProductionCost },
+        { account_code: '1.1.03.05', account_name: 'Productos Terminados (MRP)', debit: explosion.totalProductionCost, credit: 0 },
+        { account_code: '1.1.03.02', account_name: 'Inventario de Materias Primas e Insumos', debit: 0, credit: explosion.totalProductionCost },
       ],
     });
 

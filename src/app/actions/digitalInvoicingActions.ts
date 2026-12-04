@@ -248,8 +248,8 @@ export async function createProvidencia00093InvoiceAction(
       // B. Anticipo de IVA Retenido (75% / 100%) si el cliente es Contribuyente Especial
       if (digitalInvoice.totals.retentionIvaAmountUsd && digitalInvoice.totals.retentionIvaAmountUsd > 0) {
         journalLines.push({
-          account_code: '1.1.03.01',
-          account_name: 'Anticipo de Impuestos - Retención IVA por Compensar',
+          account_code: '1.1.04.02',
+          account_name: 'Retenciones de IVA por Compensar (75% / 100%)',
           debit: digitalInvoice.totals.retentionIvaAmountUsd,
           credit: 0,
           description: `Retención IVA Comprobante ${digitalInvoice.totals.retentionVoucherNumber || 'S/N'} - Fac ${digitalInvoice.documentNumber}`,
@@ -259,8 +259,8 @@ export async function createProvidencia00093InvoiceAction(
       // C. Anticipo de ISLR Retenido si aplica
       if (digitalInvoice.totals.retentionIslrAmountUsd && digitalInvoice.totals.retentionIslrAmountUsd > 0) {
         journalLines.push({
-          account_code: '1.1.03.02',
-          account_name: 'Anticipo de Impuestos - Retención ISLR por Compensar',
+          account_code: '1.1.04.03',
+          account_name: 'Retenciones y Anticipos de ISLR por Compensar',
           debit: digitalInvoice.totals.retentionIslrAmountUsd,
           credit: 0,
           description: `Retención ISLR Factura ${digitalInvoice.documentNumber}`,
@@ -298,8 +298,8 @@ export async function createProvidencia00093InvoiceAction(
       // F. Débito IGTF por Pagar (3%) si aplica
       if (digitalInvoice.totals.igtfAmountUsd > 0) {
         journalLines.push({
-          account_code: '2.1.02.02',
-          account_name: 'Débito IGTF por Pagar (3%)',
+          account_code: '2.1.02.03',
+          account_name: 'IGTF por Pagar (3% SENIAT)',
           debit: 0,
           credit: digitalInvoice.totals.igtfAmountUsd,
           description: `IGTF Factura ${digitalInvoice.documentNumber}`,
@@ -616,15 +616,15 @@ export async function recordFiscalRetentionVoucherAction(
         description: `Comprobante Retención ${params.voucherNumber} - Factura ${invoice.document_number}`,
         lines: [
           {
-            account_code: '1.1.03.01',
-            account_name: 'Anticipo de Impuestos - Retención IVA por Compensar',
+            account_code: '1.1.04.02',
+            account_name: 'Retenciones de IVA por Compensar (75% / 100%)',
             debit: retIvaUsd.toNumber(),
             credit: 0,
             description: `Retención IVA Comprobante ${params.voucherNumber}`,
           },
           ...(retIslrUsd.toNumber() > 0 ? [{
-            account_code: '1.1.03.02',
-            account_name: 'Anticipo de Impuestos - Retención ISLR por Compensar',
+            account_code: '1.1.04.03',
+            account_name: 'Retenciones y Anticipos de ISLR por Compensar',
             debit: retIslrUsd.toNumber(),
             credit: 0,
             description: `Retención ISLR Comprobante ${params.voucherNumber}`,

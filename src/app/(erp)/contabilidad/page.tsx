@@ -7,6 +7,8 @@ import { AccountingFilters, AccountingTab } from '@/components/contabilidad/Acco
 import { GeneralJournalTable } from '@/components/contabilidad/GeneralJournalTable';
 import { TrialBalanceTable } from '@/components/contabilidad/TrialBalanceTable';
 import { IncomeStatementCard } from '@/components/contabilidad/IncomeStatementCard';
+import { ChartOfAccountsView } from '@/components/contabilidad/ChartOfAccountsView';
+import { DEFAULT_CHART_OF_ACCOUNTS } from '@/lib/core/accounting/chartOfAccounts';
 import { CreateJournalEntryModal } from '@/components/contabilidad/CreateJournalEntryModal';
 import { MobileBankingFeed } from '@/components/contabilidad/MobileBankingFeed';
 import { useToast } from '@/components/core/ToastProvider';
@@ -195,6 +197,24 @@ export default function ContabilidadPage() {
           ],
           trialBalance
         );
+      } else if (activeTab === 'chart_of_accounts') {
+        const balanceMap = new Map(trialBalance.map((row) => [row.account_code, row]));
+        exportToCSV(
+          `plan_de_cuentas_niif_${new Date().toISOString().slice(0, 10)}`,
+          [
+            { header: 'Código', accessor: (r: any) => r.code },
+            { header: 'Nombre de Cuenta', accessor: (r: any) => r.name },
+            { header: 'Tipo NIIF', accessor: (r: any) => r.type },
+            { header: 'Naturaleza', accessor: (r: any) => (r.nature === 'DEUDORA' ? 'Deudora' : 'Acreedora') },
+            { header: 'Nivel / Imputable', accessor: (r: any) => (r.isHeader ? 'Rubro / Padre' : 'Imputable') },
+            { header: 'Código Padre', accessor: (r: any) => r.parentCode || '' },
+            { header: 'Mov. Débito ($)', accessor: (r: any) => balanceMap.get(r.code)?.period_debit ?? 0 },
+            { header: 'Mov. Crédito ($)', accessor: (r: any) => balanceMap.get(r.code)?.period_credit ?? 0 },
+            { header: 'Saldo Débito ($)', accessor: (r: any) => balanceMap.get(r.code)?.final_debit ?? 0 },
+            { header: 'Saldo Crédito ($)', accessor: (r: any) => balanceMap.get(r.code)?.final_credit ?? 0 },
+          ],
+          DEFAULT_CHART_OF_ACCOUNTS
+        );
       } else if (activeTab === 'income_statement' && incomeStatement) {
         const rows = [
           { concepto: 'Ingresos Operacionales', monto: incomeStatement.revenue.total },
@@ -215,10 +235,19 @@ export default function ContabilidadPage() {
         );
       }
 
+      const tabLabel =
+        activeTab === 'journal'
+          ? 'Libro Diario'
+          : activeTab === 'trial_balance'
+            ? 'Balance de Comprobación'
+            : activeTab === 'chart_of_accounts'
+              ? 'Plan de Cuentas NIIF'
+              : 'Estado de Resultados';
+
       toast({
         variant: 'success',
         title: 'Exportación completada',
-        description: `Se descargó el archivo CSV de ${activeTab === 'journal' ? 'Libro Diario' : activeTab === 'trial_balance' ? 'Balance de Comprobación' : 'Estado de Resultados'}.`,
+        description: `Se descargó el archivo CSV de ${tabLabel}.`,
       });
     } catch (err) {
       toast({
@@ -333,6 +362,16 @@ export default function ContabilidadPage() {
         <IncomeStatementCard
           report={incomeStatement}
           isLoading={isLoading}
+        />
+      )}
+
+      {activeTab === 'chart_of_accounts' && (
+        <ChartOfAccountsView
+          trialBalance={trialBalance}
+          onSelectAccount={(code) => {
+            setSelectedAccount(code);
+            setActiveTab('journal');
+          }}
         />
       )}
 
