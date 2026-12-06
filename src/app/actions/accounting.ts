@@ -389,6 +389,8 @@ async function loadNormalizedJournalEntries(
     const actualType = String(doc.metadata?.actual_type || doc.type || '').toLowerCase();
     if (NON_ACCOUNTING_TYPES.has(doc.type) || NON_ACCOUNTING_TYPES.has(actualType)) return;
     if (doc.status === 'draft' && (doc.type === 'quotation' || doc.type === 'quote' || doc.type === 'purchase_order')) return;
+    // Órdenes de compra en tránsito no recibidas aún no generan asiento contable ni CxP formal
+    if ((doc.type === 'purchase_order' || doc.type === 'purchase') && doc.status === 'in_progress' && doc.metadata?.delivery_status !== 'received') return;
 
     const docRate = Number(doc.metadata?.exchange_rate || 0);
     const isDocInVES =
@@ -618,15 +620,19 @@ async function loadNormalizedJournalEntries(
         }
       }
     } else if (doc.type === 'purchase' || doc.type === 'purchase_order') {
-      if (doc.status === 'annulled') return;
+      if (doc.status === 'annulled' || coveredInvoiceIds.has(doc.id)) return;
       docPaymentMethod = doc.metadata?.payment_source === 'cash' ? 'cash_usd' : 'purchase';
       docMethodLabel = doc.metadata?.payment_source === 'cash' ? 'Caja Chica / Contado' : 'Compra Proveedor';
 
+      const isPettyCashExpense = actualType === 'petty_cash_expense' || doc.metadata?.category === 'caja_chica' || doc.document_number?.startsWith('GAS-');
       const isInventoryPurchase =
-        actualType === 'inventory_receipt' ||
-        actualType === 'inventory_restock' ||
-        (Array.isArray(doc.metadata?.items) && doc.metadata.items.length > 0);
-      const debitCode = isInventoryPurchase ? '1.1.03.01' : '5.1.01';
+        !isPettyCashExpense &&
+        (actualType === 'inventory_receipt' ||
+          actualType === 'inventory_restock' ||
+          (Array.isArray(doc.metadata?.lines) && doc.metadata.lines.length > 0) ||
+          (Array.isArray(doc.metadata?.cart_lines) && doc.metadata.cart_lines.length > 0) ||
+          (Array.isArray(doc.metadata?.items) && doc.metadata.items.length > 0));
+      const debitCode = isPettyCashExpense ? '5.2.09' : (isInventoryPurchase ? '1.1.03.01' : '5.1.01');
       const creditCode =
         doc.status === 'paid' && doc.metadata?.payment_source === 'cash' ? '1.1.01.01' : '2.1.01.01';
 

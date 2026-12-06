@@ -36,7 +36,6 @@ import { useRouter } from 'next/navigation';
 import { useViewModeStore } from '@/store/useViewModeStore';
 import { isSuperAdminEmail } from '@/lib/core/tenantSecurity';
 import { hasPermission } from '@/lib/rbac';
-import { TenantSwitcher } from '@/components/core/TenantSwitcher';
 
 export default function LauncherPage() {
   const { signOut } = useAuth();
@@ -312,10 +311,9 @@ export default function LauncherPage() {
             <span className="text-3xl font-black text-foreground">Rendo OS</span>
           </h1>
           <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-            <p data-testid="dashboard-tenant-name" className="text-sm text-slate-500 font-medium font-sans">
+            <p data-testid="dashboard-tenant-name" className="text-sm text-muted-foreground font-medium font-sans">
               {currentTenant?.name || 'Configurando tu empresa...'}
             </p>
-            <TenantSwitcher />
           </div>
         </div>
         
@@ -341,17 +339,17 @@ export default function LauncherPage() {
           Squircles de tamaño 80px (w-20 h-20, rounded-[24px]) con bordes finos.
           Sin sombras pesadas en móvil (shadow-none) y brillo 3D en escritorio.
         */}
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-y-12 gap-x-8 justify-items-center">
+        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-y-8 sm:gap-y-12 gap-x-3 sm:gap-x-8 justify-items-center">
           {filteredApps.map((app) => (
             <Link
               href={app.href}
               key={app.id}
-              className="flex flex-col items-center group btn-haptic w-28"
+              className="flex flex-col items-center group btn-haptic w-full max-w-[100px] sm:w-28"
             >
               {/* Contenedor Squircle Premium: Limpio sin sombra en móvil (shadow-none), 3D en escritorio */}
               <div 
                 className={`
-                  w-20 h-20 rounded-[24px] bg-gradient-to-br ${app.gradient}
+                  w-16 h-16 sm:w-20 sm:h-20 rounded-[20px] sm:rounded-[24px] bg-gradient-to-br ${app.gradient}
                   flex items-center justify-center border border-white/15
                   shadow-none sm:shadow-[inset_0_1.5px_3px_rgba(255,255,255,0.4),_0_8px_20px_rgba(0,0,0,0.25)]
                   transition-all duration-350 ease-out

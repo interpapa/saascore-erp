@@ -11,6 +11,7 @@ import { revalidatePath } from 'next/cache';
 import { ActionActor } from './entities';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
 import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import { calculateAVCO } from '@/lib/core/inventory/avcoEngine';
 import Decimal from 'decimal.js';
 
 function safeRevalidate(path: string) {
@@ -147,6 +148,7 @@ export async function createItemAction(
         target_id: newItem.id,
         metadata: {
           action: 'stock_adjustment',
+          name: input.name,
           delta: numStock,
           newStock: numStock,
           previousStock: 0,
@@ -276,7 +278,7 @@ export async function updateItemAction(
       action: 'item.updated',
       target_type: 'item',
       target_id: id,
-      metadata: { action: 'updated', updates },
+      metadata: { action: 'updated', name: updatedItem?.name || updates.name, updates },
     });
 
     const numStock = updatedItem
@@ -518,21 +520,29 @@ export async function adjustItemStockAction(
 
     // 3. Si es una entrada (+) y se solicitó registrar el gasto de compra
     let purchaseDocId: string | undefined = undefined;
+    let effectiveNewCost = Number(item.cost || 0);
     if (quantityDelta > 0 && expenseData?.recordExpense) {
       const safeTotalCost = Number(expenseData.totalCost) || (Number(expenseData.unitCost || 0) * quantityDelta);
       const safeUnitCost = Number(expenseData.unitCost) || (quantityDelta > 0 ? safeTotalCost / quantityDelta : 0);
 
       if (safeTotalCost > 0) {
-        // Actualizar el costo del ítem si se suministró un costo unitario válido
+        // Recalcular costo promedio ponderado AVCO si se suministró un costo unitario válido
         if (safeUnitCost > 0) {
+          const avco = calculateAVCO({
+            currentStock: Math.max(0, currentStock),
+            currentCost: Number(item.cost || 0),
+            newPurchasedQuantity: quantityDelta,
+            newPurchasedUnitCost: safeUnitCost,
+          });
+          effectiveNewCost = avco.newAverageCost;
           try {
             await supabaseAdmin
               .from('items')
-              .update({ cost: safeUnitCost })
+              .update({ cost: avco.newAverageCost })
               .eq('id', id)
               .eq('tenant_id', targetTenantId);
           } catch (costErr) {
-            console.warn('[adjustItemStockAction] Advertencia actualizando costo del ítem:', costErr);
+            console.warn('[adjustItemStockAction] Advertencia actualizando costo AVCO del ítem:', costErr);
           }
         }
 
@@ -545,13 +555,14 @@ export async function adjustItemStockAction(
               tenant_id: targetTenantId,
               entity_id: null,
               type: 'purchase_order',
-              status: expenseData.paymentSource === 'payable' ? 'approved' : 'paid',
+              status: expenseData.paymentSource === 'payable' ? 'approved' : 'completed',
               document_number: docNumber,
               subtotal_amount: safeTotalCost,
               tax_amount: 0,
               total_amount: safeTotalCost,
               notes: `Reposición de mercancía: +${quantityDelta} uds de ${item.name}${reason ? ' (' + reason + ')' : ''}`,
               metadata: {
+                actual_type: 'inventory_replenishment',
                 category: 'reposicion_inventario',
                 item_id: item.id,
                 item_name: item.name,
@@ -713,6 +724,7 @@ export async function adjustItemStockAction(
       target_id: id,
       metadata: { 
         action: 'stock_adjustment', 
+        name: item.name,
         delta: quantityDelta, 
         newStock, 
         previousStock: currentStock,
@@ -728,7 +740,7 @@ export async function adjustItemStockAction(
 
     const mappedItem = {
       ...item,
-      cost: (expenseData?.recordExpense && expenseData.unitCost) ? expenseData.unitCost : item.cost,
+      cost: effectiveNewCost,
       stock: newStock,
       stock_quantity: newStock,
     };
@@ -771,4 +783,82 @@ export const archiveItemAction = createModuleAction({
     return data;
   },
 });
+
+export interface KardexMovement {
+  id: string;
+  item_id: string;
+  item_name: string;
+  delta: number;
+  previous_stock: number;
+  new_stock: number;
+  reason: string;
+  actor_email: string;
+  created_at: string;
+  source: 'audit_log' | 'inventory_log';
+}
+
+/**
+ * Consulta el Kardex unificado de movimientos de inventario (entradas, salidas POS, recepción OC, merma)
+ * combinando `audit_logs` (stock_adjustment) y `inventory_logs` cuando exista.
+ */
+export async function getInventoryKardexAction(
+  tenantId: string,
+  actor: ActionActor,
+  options?: { itemId?: string; limit?: number }
+): Promise<{ success: boolean; movements: KardexMovement[]; error?: string }> {
+  try {
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, movements: [], error: securityCheck.error || 'Acceso denegado.' };
+    }
+
+    const limit = Math.min(200, Math.max(10, options?.limit || 80));
+    const { data: itemsData } = await supabaseAdmin
+      .from('items')
+      .select('id, name')
+      .eq('tenant_id', tenantId);
+    const nameMap = new Map<string, string>();
+    (itemsData || []).forEach((it: any) => nameMap.set(it.id, it.name));
+
+    let auditQuery = supabaseAdmin
+      .from('audit_logs')
+      .select('id, actor_email, target_id, metadata, created_at')
+      .eq('tenant_id', tenantId)
+      .eq('action', 'item.updated')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (options?.itemId && isValidUUID(options.itemId)) {
+      auditQuery = auditQuery.eq('target_id', options.itemId);
+    }
+
+    const { data: auditRows, error: auditErr } = await auditQuery;
+    if (auditErr) throw new Error(auditErr.message);
+
+    const movements: KardexMovement[] = [];
+    for (const row of auditRows || []) {
+      const meta = (row.metadata || {}) as Record<string, any>;
+      if (meta.action !== 'stock_adjustment' && meta.action !== 'purchase_receipt' && meta.delta === undefined) {
+        continue;
+      }
+      movements.push({
+        id: row.id,
+        item_id: row.target_id,
+        item_name: meta.name || meta.item_name || nameMap.get(row.target_id) || 'Producto',
+        delta: Number(meta.delta ?? 0),
+        previous_stock: Number(meta.previousStock ?? meta.previous_stock ?? 0),
+        new_stock: Number(meta.newStock ?? meta.new_stock ?? 0),
+        reason: String(meta.reason || 'Movimiento de inventario'),
+        actor_email: row.actor_email || 'sistema',
+        created_at: row.created_at,
+        source: 'audit_log',
+      });
+    }
+
+    return { success: true, movements };
+  } catch (err: any) {
+    console.error('[getInventoryKardexAction Error]:', (err as Error).message);
+    return { success: false, movements: [], error: (err as Error).message };
+  }
+}
 

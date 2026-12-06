@@ -28,6 +28,8 @@ export interface SaleReceiptData {
   }[];
   subtotal: number;
   taxAmount: number;
+  taxLabel?: string;
+  igtfAmount?: number;
   total: number;
   totalVES: number;
   rate: number;
@@ -37,6 +39,11 @@ export interface SaleReceiptData {
   changeDueUSD?: number;
   changeDueVES?: number;
   cashier: string;
+  controlNumber?: string;
+  issueTimestamp?: string;
+  digitalHashSha256?: string;
+  statutoryNotice?: string;
+  customerAddress?: string;
 }
 
 interface ReceiptModalProps {
@@ -51,6 +58,7 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
   const actor = useActionActor();
   const [customPhone, setCustomPhone] = useState('');
   const [showPhoneInput, setShowPhoneInput] = useState(false);
+  const [isEscPosPrinting, setIsEscPosPrinting] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,8 +79,6 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
   }, [isOpen, onClose]);
 
   if (!isOpen || !saleData) return null;
-
-  const [isEscPosPrinting, setIsEscPosPrinting] = useState(false);
 
   const handlePrint = () => {
     window.print();
@@ -253,8 +259,12 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
                 {saleData.docLabel}
               </span>
               <p className="font-bold text-xs">{saleData.documentNumber}</p>
+              {saleData.controlNumber && (
+                <p className="text-[10px] font-mono text-slate-600">N° Control: {saleData.controlNumber}</p>
+              )}
               <p className="text-[10px] text-slate-500">
-                {new Date(saleData.createdAt).toLocaleDateString('es-VE')} - {new Date(saleData.createdAt).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}
+                {saleData.issueTimestamp ||
+                  `${new Date(saleData.createdAt).toLocaleDateString('es-VE')} - ${new Date(saleData.createdAt).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`}
               </p>
             </div>
 
@@ -263,6 +273,9 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
               <p><strong>Cliente:</strong> {saleData.customerName}</p>
               {saleData.customerTaxId && (
                 <p><strong>CI/RIF:</strong> {saleData.customerTaxId}</p>
+              )}
+              {saleData.customerAddress && (
+                <p><strong>Domicilio:</strong> {saleData.customerAddress}</p>
               )}
               {saleData.customerPhone && (
                 <p><strong>Telf:</strong> {saleData.customerPhone}</p>
@@ -294,8 +307,15 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
 
               {saleData.taxAmount > 0 && (
                 <div className="flex justify-between text-slate-700 font-bold">
-                  <span>IVA (16% Fiscal):</span>
+                  <span>{saleData.taxLabel || 'IVA Fiscal'}:</span>
                   <span>+${saleData.taxAmount.toFixed(2)}</span>
+                </div>
+              )}
+
+              {(saleData.igtfAmount ?? 0) > 0 && (
+                <div className="flex justify-between text-amber-800 font-bold">
+                  <span>IGTF (3% Divisas):</span>
+                  <span>+${Number(saleData.igtfAmount).toFixed(2)}</span>
                 </div>
               )}
 
@@ -312,6 +332,16 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
               <div className="text-[9px] text-slate-500 text-right">
                 Tasa BCV: Bs. {saleData.rate.toFixed(2)} / USD
               </div>
+              {saleData.digitalHashSha256 && (
+                <div className="text-[8px] font-mono text-slate-500 text-center pt-1 border-t border-dashed border-slate-300 break-all">
+                  HASH: {saleData.digitalHashSha256.slice(0, 24)}...
+                </div>
+              )}
+              {saleData.statutoryNotice && (
+                <div className="text-[8px] text-slate-500 text-center leading-tight pt-0.5">
+                  {saleData.statutoryNotice}
+                </div>
+              )}
             </div>
 
             {/* Forma de Pago y Vuelto */}
@@ -365,13 +395,13 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
           </div>
         )}
 
-        {/* Acciones del Modal */}
-        <div className="p-4 border-t border-border bg-white/40 dark:bg-slate-900/40 flex items-center justify-between gap-2">
+        {/* Acciones del Modal (Grid 2x2 adaptable móvil / PC sin desborde) */}
+        <div className="p-4 border-t border-border bg-white/40 dark:bg-slate-900/40 grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2">
           {/* Imprimir Ticket */}
           <button
             type="button"
             onClick={handlePrint}
-            className="py-2.5 px-3 rounded-xl bg-slate-800 text-white hover:bg-slate-900 dark:bg-white dark:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm hover:opacity-90 transition-all btn-haptic"
+            className="min-h-11 py-2.5 px-3 rounded-xl bg-slate-800 text-white hover:bg-slate-900 dark:bg-white dark:text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm hover:opacity-90 transition-all btn-haptic"
             title="Imprimir ticket en impresora térmica (80mm o 58mm)"
           >
             <Printer size={15} />
@@ -383,18 +413,18 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
             type="button"
             onClick={handleEscPosDirectPrint}
             disabled={isEscPosPrinting}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all btn-haptic"
+            className="min-h-11 sm:flex-1 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all btn-haptic"
             title="Impresión directa USB ESC/POS con apertura automática de gaveta de dinero"
           >
             <Zap size={15} />
-            <span>{isEscPosPrinting ? 'Enviando...' : 'Térmica USB + Gaveta'}</span>
+            <span className="truncate">{isEscPosPrinting ? 'Enviando...' : 'Térmica USB'}</span>
           </button>
 
           {/* Enviar WhatsApp */}
           <button
             type="button"
             onClick={handleSendWhatsApp}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all btn-haptic"
+            className="min-h-11 sm:flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all btn-haptic"
             title="Enviar comprobante detallado por WhatsApp"
           >
             <MessageSquare size={15} />
@@ -405,7 +435,7 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="py-2.5 px-4 rounded-xl border border-border bg-card hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground text-xs font-bold transition-all btn-haptic"
+            className="min-h-11 py-2.5 px-4 rounded-xl border border-border bg-card hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground text-xs font-bold transition-all btn-haptic"
             title="Continuar con el siguiente cliente"
           >
             + Nueva Venta

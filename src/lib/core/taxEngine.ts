@@ -75,15 +75,49 @@ export function resolveTaxConfig(configInput?: TenantTaxConfig | LocalizationCod
   };
 }
 
+export function buildTenantTaxConfig(
+  tenantMetadata?: Record<string, any> | null,
+  localizationCode: LocalizationCode = 'VE'
+): TenantTaxConfig | LocalizationCode {
+  const tm = tenantMetadata || {};
+  if (tm.tax_config) return tm.tax_config as TenantTaxConfig;
+  if (tm.fiscal_settings) {
+    const fs = tm.fiscal_settings;
+    const rawRate = typeof fs.tax_rate === 'number'
+      ? fs.tax_rate
+      : (typeof tm.tax_rate === 'number' ? tm.tax_rate : 16);
+    const igtfRate = typeof fs.igtf_rate === 'number' ? fs.igtf_rate : 3;
+    return {
+      defaultTaxName: 'IVA',
+      defaultTaxRate: rawRate > 1 ? rawRate / 100 : rawRate,
+      enableSurcharges: Boolean(fs.enable_igtf),
+      surcharges: fs.enable_igtf
+        ? [
+            {
+              name: `IGTF (${igtfRate}%)`,
+              rate: igtfRate > 1 ? igtfRate / 100 : igtfRate,
+              appliesTo: 'total_with_vat',
+              paymentMethods: ['cash_usd', 'cash', 'zelle', 'binance', 'binance_pay', 'usdt', 'crypto'],
+              enabled: true,
+            },
+          ]
+        : [],
+      localizationCode,
+    };
+  }
+  return localizationCode;
+}
+
 /**
  * Centralized Neutral Tax Engine.
  * Calculates tax amounts and dynamic surcharges configured in tenant metadata (`tenant.metadata.tax_config`).
- * Uses Decimal.js for precise financial math.
+ * Supports proportional IGTF calculation on mixed-method foreign-currency payments.
  */
 export function calculateTaxes(
   subtotalNum: number,
   configInput?: TenantTaxConfig | LocalizationCode | null,
-  paymentMethod?: string
+  paymentMethod?: string,
+  paymentBreakdown?: Array<{ method: string; amount: number }>
 ): TaxCalculationResult {
   const subtotal = new Decimal(subtotalNum || 0);
   const config = resolveTaxConfig(configInput);
@@ -98,20 +132,38 @@ export function calculateTaxes(
     for (const surcharge of config.surcharges) {
       if (surcharge.enabled === false) continue;
 
-      if (
-        surcharge.paymentMethods &&
-        surcharge.paymentMethods.length > 0 &&
-        (!paymentMethod || !surcharge.paymentMethods.includes(paymentMethod))
-      ) {
-        continue;
-      }
-
-      const surchargeRate = new Decimal(surcharge.rate || 0);
       const baseAmount = surcharge.appliesTo === 'total_with_vat'
         ? subtotal.plus(taxAmount)
         : subtotal;
 
-      const surchargeAmount = baseAmount.times(surchargeRate);
+      let taxableSurchargeBase = baseAmount;
+
+      if (surcharge.paymentMethods && surcharge.paymentMethods.length > 0) {
+        if (paymentMethod === 'mixed' && Array.isArray(paymentBreakdown) && paymentBreakdown.length > 0) {
+          // Calcular porción pagada en divisas/métodos gravables dentro de pago mixto
+          const matchingAmt = paymentBreakdown.reduce((acc, p) => {
+            const m = String(p.method || '').toLowerCase().trim();
+            const isForeignMatch =
+              surcharge.paymentMethods!.includes(m) || m === 'cash';
+            return isForeignMatch ? acc.plus(new Decimal(Math.max(0, Number(p.amount || 0)))) : acc;
+          }, new Decimal(0));
+
+          if (matchingAmt.lessThanOrEqualTo(0)) {
+            continue;
+          }
+          // Evitar aplicar IGTF sobre el propio IGTF ya incluido en matchingAmt cuando suma total con recargo
+          const rateDec = new Decimal(surcharge.rate || 0);
+          const inferredPreSurchargePortion = rateDec.greaterThan(0)
+            ? matchingAmt.dividedBy(new Decimal(1).plus(rateDec))
+            : matchingAmt;
+          taxableSurchargeBase = Decimal.min(baseAmount, inferredPreSurchargePortion);
+        } else if (!paymentMethod || !surcharge.paymentMethods.includes(paymentMethod)) {
+          continue;
+        }
+      }
+
+      const surchargeRate = new Decimal(surcharge.rate || 0);
+      const surchargeAmount = taxableSurchargeBase.times(surchargeRate);
 
       surchargesList.push({
         name: surcharge.name || 'Recargo',

@@ -97,10 +97,10 @@ export async function getCashSessionStatusAction(tenantId: string, actor: Action
 
     const rate = Number(openSession.exchangeRate) || Number(tenant.metadata?.exchange_rate?.rate) || 849.56;
 
-    // Calcular las ventas en efectivo durante la sesión
+    // Calcular las ventas en efectivo durante la sesión (excluyendo asientos contables/logs internos)
     const { data: documents } = await supabaseAdmin
       .from('documents')
-      .select('total_amount, metadata, created_at')
+      .select('document_number, total_amount, metadata, created_at')
       .eq('tenant_id', tenantId)
       .eq('type', 'invoice')
       .neq('status', 'annulled')
@@ -113,6 +113,10 @@ export async function getCashSessionStatusAction(tenantId: string, actor: Action
 
     if (documents) {
       for (const doc of documents) {
+        const actualType = String(doc.metadata?.actual_type || '').toLowerCase();
+        if (['journal_entry', 'whatsapp_log', 'payroll_slip'].includes(actualType)) continue;
+        if (String(doc.document_number || '').startsWith('JE-')) continue;
+
         const payments = doc.metadata?.payments;
         if (Array.isArray(payments) && payments.length > 0) {
           for (const payment of payments) {
@@ -329,7 +333,6 @@ export async function openCashSessionAction(
 
     try {
       revalidatePath('/caja');
-      revalidatePath('/pos');
     } catch {
       // safe no-op
     }
@@ -416,6 +419,7 @@ export async function recordCashMovementAction(
             total_amount: cleanOutAmt,
             notes: `Caja Chica POS: ${reason.trim()}`,
             metadata: {
+              actual_type: 'petty_cash_expense',
               category: 'caja_chica',
               payment_source: 'cash',
               movement_id: movement.id,
@@ -563,10 +567,10 @@ export async function closeCashSessionAction(
     const session = sessions[sessionIndex];
     const rate = Number(session.exchangeRate) || Number(tenant.metadata?.exchange_rate?.rate) || 849.56;
 
-    // Calcular las ventas en efectivo
+    // Calcular las ventas en efectivo (excluyendo asientos/logs internos)
     const { data: documents } = await supabaseAdmin
       .from('documents')
-      .select('total_amount, metadata, created_at, status')
+      .select('document_number, total_amount, metadata, created_at, status')
       .eq('tenant_id', tenantId)
       .eq('type', 'invoice')
       .neq('status', 'annulled')
@@ -579,6 +583,10 @@ export async function closeCashSessionAction(
 
     if (documents) {
       for (const doc of documents) {
+        const actualType = String(doc.metadata?.actual_type || '').toLowerCase();
+        if (['journal_entry', 'whatsapp_log', 'payroll_slip'].includes(actualType)) continue;
+        if (String(doc.document_number || '').startsWith('JE-')) continue;
+
         const payments = doc.metadata?.payments;
         if (Array.isArray(payments) && payments.length > 0) {
           for (const payment of payments) {
@@ -763,24 +771,32 @@ export async function closeCashSessionAction(
             }
           ];
 
-          await supabaseAdmin.from('documents').insert([{
+          const kArq = await createKernelJournalEntry({
             tenant_id: tenantId,
-            entity_id: null,
-            type: 'invoice',
-            status: 'invoiced',
-            document_number: `JE-ARQ-${sessionId.slice(-6)}`,
-            subtotal_amount: absDiff,
-            tax_amount: 0,
-            total_amount: absDiff,
-            metadata: {
-              actual_type: 'journal_entry',
-              notes: `Asiento por Arqueo de Caja Sesión ${sessionId}: ${isSurplus ? 'Sobrante' : 'Faltante'} de $${absDiff.toFixed(2)} USD`,
-              session_id: sessionId,
-              difference_usd: differenceUSD,
-              journal_lines: lines,
-              timestamp: new Date().toISOString()
-            }
-          }]);
+            entry_date: new Date().toISOString(),
+            description: `Asiento por Arqueo de Caja Sesión ${sessionId}: ${isSurplus ? 'Sobrante' : 'Faltante'} de $${absDiff.toFixed(2)} USD`,
+            lines,
+          });
+          if (!kArq.success) {
+            await supabaseAdmin.from('documents').insert([{
+              tenant_id: tenantId,
+              entity_id: null,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-ARQ-${sessionId.slice(-6)}`,
+              subtotal_amount: absDiff,
+              tax_amount: 0,
+              total_amount: absDiff,
+              metadata: {
+                actual_type: 'journal_entry',
+                notes: `Asiento por Arqueo de Caja Sesión ${sessionId}: ${isSurplus ? 'Sobrante' : 'Faltante'} de $${absDiff.toFixed(2)} USD`,
+                session_id: sessionId,
+                difference_usd: differenceUSD,
+                journal_lines: lines,
+                timestamp: new Date().toISOString()
+              }
+            }]);
+          }
         }
       } catch (accountingErr) {
         console.warn('[closeCashSessionAction] Advertencia al generar asiento de arqueo:', accountingErr);
@@ -789,7 +805,6 @@ export async function closeCashSessionAction(
 
     try {
       revalidatePath('/caja');
-      revalidatePath('/pos');
     } catch {
       // safe no-op
     }
@@ -871,8 +886,23 @@ export async function voidSaleAction(
       return { success: false, error: 'Esta factura ya fue anulada previamente.' };
     }
 
-    // 2. Reversión de inventario para productos físicos
-    const lines = (invoice.metadata?.cart_lines as any[]) || [];
+    // 2. Reversión de inventario para productos físicos + cálculo exacto de Costo de Ventas NIC 2 a revertir
+    let lines = (invoice.metadata?.cart_lines as any[]) || [];
+    if (lines.length === 0) {
+      try {
+        const { data: docLines } = await supabaseAdmin
+          .from('document_lines')
+          .select('item_id, description, quantity, unit_price')
+          .eq('document_id', invoice.id);
+        if (Array.isArray(docLines) && docLines.length > 0) {
+          lines = docLines;
+        }
+      } catch {
+        // fallback sin tabla document_lines
+      }
+    }
+
+    let cogsToRevertDec = new Decimal(0);
     for (const line of lines) {
       if (line.item_id && isValidUUID(line.item_id) && !isTemporaryId(line.item_id)) {
         const qty = Number(line.quantity) || 0;
@@ -886,6 +916,11 @@ export async function voidSaleAction(
               .maybeSingle();
 
             if (item && item.type !== 'service') {
+              const unitCost = Number(line.unit_cost ?? line.cost ?? item.cost ?? 0);
+              if (unitCost > 0) {
+                cogsToRevertDec = cogsToRevertDec.plus(new Decimal(qty).times(unitCost));
+              }
+
               const currentStock = Number(item.stock ?? item.stock_quantity ?? item.quantity ?? 0);
               const restoredStock = currentStock + qty;
 
@@ -910,16 +945,19 @@ export async function voidSaleAction(
       }
     }
 
-    // 3. Si la venta fue a crédito, rebajar la deuda del cliente en CRM
+    // 3. Reversión de deuda CRM (ventas a crédito o abonos de deuda) + reapertura de cita vinculada
     const paymentMethod = invoice.metadata?.payment_method;
     const isCredit = paymentMethod === 'credit';
+    const isDebtPaymentInvoice = Boolean(
+      invoice.metadata?.is_debt_payment || Number(invoice.metadata?.debt_payment_amount || 0) > 0
+    );
     const payments = (invoice.metadata?.payments as any[]) || [];
     const creditAmountInBreakdown = payments
       .filter((p: any) => p.method === 'credit')
       .reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
     const totalCreditToRevert = isCredit ? Number(invoice.total_amount || 0) : creditAmountInBreakdown;
 
-    if (totalCreditToRevert > 0 && invoice.entity_id) {
+    if ((totalCreditToRevert > 0 || isDebtPaymentInvoice) && invoice.entity_id) {
       try {
         const { data: client } = await supabaseAdmin
           .from('entities')
@@ -929,23 +967,59 @@ export async function voidSaleAction(
           .maybeSingle();
 
         if (client) {
-          const currentDebt = Number(client.metadata?.total_debt || 0);
-          const newDebt = Math.max(0, currentDebt - totalCreditToRevert);
+          const currentDebt = new Decimal(Number(client.metadata?.total_debt || 0));
+          let nextDebt = currentDebt;
+          if (totalCreditToRevert > 0) {
+            nextDebt = Decimal.max(0, nextDebt.minus(totalCreditToRevert));
+          }
+          if (isDebtPaymentInvoice) {
+            const debtPaid = Number(invoice.metadata?.debt_payment_amount ?? invoice.total_amount ?? 0);
+            nextDebt = nextDebt.plus(debtPaid);
+          }
           await supabaseAdmin
             .from('entities')
             .update({
-              metadata: { ...(client.metadata || {}), total_debt: newDebt },
+              metadata: { ...(client.metadata || {}), total_debt: nextDebt.toDecimalPlaces(2).toNumber() },
               updated_at: new Date().toISOString()
             })
             .eq('id', client.id)
             .eq('tenant_id', tenantId);
         }
       } catch (debtErr) {
-        console.warn('[voidSaleAction] Error rebajando deuda en CRM:', debtErr);
+        console.warn('[voidSaleAction] Error ajustando deuda en CRM:', debtErr);
       }
     }
 
-    // 4. Extorno contable completo NIIF (respetando método original: Zelle/Binance/Banco/Caja y recargos IGTF)
+    const linkedAppointmentId = invoice.metadata?.appointment_id;
+    if (linkedAppointmentId && isValidUUID(linkedAppointmentId) && !isTemporaryId(linkedAppointmentId)) {
+      try {
+        const { data: apptRow } = await supabaseAdmin
+          .from('appointments')
+          .select('id, metadata')
+          .eq('id', linkedAppointmentId)
+          .eq('tenant_id', tenantId)
+          .maybeSingle();
+        if (apptRow) {
+          await supabaseAdmin
+            .from('appointments')
+            .update({
+              status: 'confirmed',
+              metadata: {
+                ...(apptRow.metadata || {}),
+                payment_status: 'pending',
+                paid_via_pos: false,
+                voided_invoice_id: invoice.id,
+              },
+            })
+            .eq('id', linkedAppointmentId)
+            .eq('tenant_id', tenantId);
+        }
+      } catch (apptErr) {
+        console.warn('[voidSaleAction] Aviso reabriendo cita:', apptErr);
+      }
+    }
+
+    // 4. Extorno contable completo NIIF (incluye Venta/AR, IVA, IGTF, NIC 2 COGS y Honorarios Médicos)
     try {
       const contabilidadCheck = await assertModuleEnabled(tenantId, 'contabilidad');
       if (contabilidadCheck.authorized) {
@@ -967,12 +1041,55 @@ export async function voidSaleAction(
 
         const extornoLines: Array<{ account_code: string; account_name: string; debit: number; credit: number }> = [
           {
-            account_code: '4.1.09',
-            account_name: '(-) Devoluciones, Rebajas y Descuentos en Ventas',
+            account_code: isDebtPaymentInvoice ? '1.1.02.01' : '4.1.09',
+            account_name: isDebtPaymentInvoice
+              ? 'Reverso Abono Clientes por Cobrar (AR)'
+              : '(-) Devoluciones, Rebajas y Descuentos en Ventas',
             debit: invSubtotal,
             credit: 0,
           },
         ];
+
+        // Reversión de Costo de Ventas NIC 2 si había artículos físicos con costo
+        const cogsRevertAmt = cogsToRevertDec.toDecimalPlaces(2).toNumber();
+        if (cogsRevertAmt > 0) {
+          extornoLines.push(
+            {
+              account_code: '1.1.03.01',
+              account_name: 'Inventario de Mercancías para la Venta (Reingreso por Anulación)',
+              debit: cogsRevertAmt,
+              credit: 0,
+            },
+            {
+              account_code: '5.1.01',
+              account_name: 'Costo de Ventas de Mercancías Anulado (NIC 2)',
+              debit: 0,
+              credit: cogsRevertAmt,
+            }
+          );
+        }
+
+        // Reversión de Honorarios Médicos si aplicaron en la factura original
+        const docCommPct = Number(invoice.metadata?.doctor_commission_percent || invoice.metadata?.doctor?.commissionPercent || 0);
+        if (docCommPct > 0 && invSubtotal > 0) {
+          const honAmt = new Decimal(invSubtotal).times(docCommPct).dividedBy(100).toDecimalPlaces(2).toNumber();
+          if (honAmt > 0) {
+            extornoLines.push(
+              {
+                account_code: '2.1.01.02',
+                account_name: 'Reverso Honorarios Médicos/Profesionales por Pagar',
+                debit: honAmt,
+                credit: 0,
+              },
+              {
+                account_code: '5.2.03',
+                account_name: 'Reverso Gasto Honorarios Profesionales',
+                debit: 0,
+                credit: honAmt,
+              }
+            );
+          }
+        }
 
         if (invTax > 0) {
           extornoLines.push({

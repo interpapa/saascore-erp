@@ -39,6 +39,7 @@ import { getEntitiesAction, ActionActor } from '@/app/actions/entities';
 import { ModuleStaffMember, getModuleStaffAction } from '@/app/actions/moduleStaff';
 import { getModulePricingConfigAction } from '@/app/actions/modulePricing';
 import type { BarberPricingConfig } from '@/lib/modulePricingDefaults';
+import { isTemporaryId } from '@/lib/core/uuid';
 import { BarberStaffTab } from '@/components/barberia/BarberStaffTab';
 import { BarberPricingTab } from '@/components/barberia/BarberPricingTab';
 import { useERPStore } from '@/store/useERPStore';
@@ -51,11 +52,13 @@ export default function BarberiaPage() {
   const currentTenant = useTenantResolver();
   const session = useERPStore((s) => s.session);
   const actor = useActionActor();
-  const effectiveActor: ActionActor = actor || { 
-    email: session?.userEmail || 'barber@rendorp.com', 
-    role: (session?.role as any) || 'technician',
-    token: session?.token
-  };
+  const effectiveActor: ActionActor | null = actor || (session?.userEmail
+    ? {
+        email: session.userEmail,
+        role: (session.role as any) || 'technician',
+        token: session.token,
+      }
+    : null);
   const { toast } = useToast();
   const viewMode = useViewModeStore((s) => s.viewMode);
   const tenantId = currentTenant?.id || '';
@@ -99,7 +102,7 @@ export default function BarberiaPage() {
 
   // Carga de datos
   const loadData = async () => {
-    if (!tenantId) return;
+    if (!tenantId || !effectiveActor) return;
     setIsLoading(true);
     try {
       const [queueRes, itemsRes, staffRes, configRes] = await Promise.all([
@@ -150,12 +153,12 @@ export default function BarberiaPage() {
 
   useEffect(() => {
     loadData();
-  }, [tenantId]);
+  }, [tenantId, effectiveActor?.email]);
 
   // Agregar Walk-in
   const handleAddWalkIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newClientName.trim()) return;
+    if (!newClientName.trim() || !effectiveActor) return;
 
     const assignedBarber = barberStaff.find(b => b.id === newClientBarberId) || selectedBarber;
 
@@ -183,6 +186,12 @@ export default function BarberiaPage() {
           title: 'Cliente en espera',
           description: `${res.queueItem.clientName} ha sido agregado al turnero de la barbería.`,
         });
+      } else {
+        toast({
+          variant: 'error',
+          title: 'Error en turnero',
+          description: res.error || 'No se pudo agregar el cliente al turnero.',
+        });
       }
     } catch {
       toast({
@@ -195,8 +204,19 @@ export default function BarberiaPage() {
 
   // Sentar cliente en la silla
   const handleSeatClient = async (item: BarberQueueItem) => {
+    if (!effectiveActor) return;
     try {
-      await updateQueueStatusAction(item.id, 'in_chair', {}, tenantId, effectiveActor);
+      if (!isTemporaryId(item.id)) {
+        const res = await updateQueueStatusAction(item.id, 'in_chair', {}, tenantId, effectiveActor);
+        if (!res.success) {
+          toast({
+            variant: 'error',
+            title: 'No se pudo sentar al cliente',
+            description: res.error || 'Error actualizando el estado en BD.',
+          });
+          return;
+        }
+      }
       setActiveSession(item);
       setSessionServices(item.services || []);
       setQueue(queue.map(q => q.id === item.id ? { ...q, status: 'in_chair' } : q));
@@ -207,6 +227,11 @@ export default function BarberiaPage() {
       });
     } catch (err) {
       console.error(err);
+      toast({
+        variant: 'error',
+        title: 'Error de conexión',
+        description: 'No se pudo actualizar el estado del turno.',
+      });
     }
   };
 
@@ -247,7 +272,7 @@ export default function BarberiaPage() {
 
   // Despachar a Caja POS
   const handleSendToCashier = async () => {
-    if (!activeSession || sessionServices.length === 0) return;
+    if (!activeSession || sessionServices.length === 0 || !effectiveActor) return;
     setIsSendingCashier(true);
     try {
       const res = await sendBarberOrderToCashierAction(
@@ -265,7 +290,9 @@ export default function BarberiaPage() {
       );
 
       if (res.success) {
-        await updateQueueStatusAction(activeSession.id, 'completed', {}, tenantId, effectiveActor);
+        if (!isTemporaryId(activeSession.id)) {
+          await updateQueueStatusAction(activeSession.id, 'completed', {}, tenantId, effectiveActor);
+        }
         toast({
           variant: 'success',
           title: 'Ticket enviado a Caja POS',
@@ -411,7 +438,7 @@ export default function BarberiaPage() {
         </button>
       </div>
 
-      {currentTab === 'equipo' && (
+      {currentTab === 'equipo' && effectiveActor && (
         <BarberStaffTab
           staff={barberStaff}
           onRefresh={loadData}
@@ -420,7 +447,7 @@ export default function BarberiaPage() {
         />
       )}
 
-      {currentTab === 'tarifas' && (
+      {currentTab === 'tarifas' && effectiveActor && (
         <BarberPricingTab
           services={barberServices}
           pricingConfig={pricingConfig}

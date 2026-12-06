@@ -5,7 +5,7 @@ import { Entity } from '@/lib/api/entities';
 import { createEntityAction } from '@/app/actions/entities';
 import { useActionActor } from '@/hooks/useActionActor';
 import { useToast } from '@/components/core/ToastProvider';
-import { Users, Plus, Building2, Mail, Phone, FileText } from 'lucide-react';
+import { Users, Plus, Building2, Mail, Phone, FileText, Search } from 'lucide-react';
 
 interface SupplierTabProps {
   suppliers: Entity[];
@@ -18,6 +18,17 @@ export function SupplierTab({ suppliers, tenantId, onRefresh }: SupplierTabProps
   const { toast } = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const filteredSuppliers = suppliers.filter((s) => {
+    const q = searchTerm.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      s.name?.toLowerCase().includes(q) ||
+      s.tax_id?.toLowerCase().includes(q) ||
+      s.email?.toLowerCase().includes(q)
+    );
+  });
 
   const [form, setForm] = useState({
     name: '',
@@ -64,38 +75,63 @@ export function SupplierTab({ suppliers, tenantId, onRefresh }: SupplierTabProps
   return (
     <div className="space-y-6">
       {/* Sub-header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
             <Building2 size={20} className="text-amber-500" />
-            Directorio de Proveedores
+            Directorio de Proveedores ({filteredSuppliers.length})
           </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
+          <p className="text-xs text-muted-foreground font-medium mt-0.5">
             Gestión de proveedores para órdenes de compra y cuentas por pagar
           </p>
         </div>
 
         <button
           onClick={() => setIsModalOpen(true)}
-          className="bg-primary text-primary-foreground px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 btn-haptic shadow-xs"
+          className="btn-base btn-primary text-xs font-bold flex items-center gap-2"
         >
           <Plus size={16} />
           Nuevo Proveedor
         </button>
       </div>
 
+      {/* Buscador de Proveedores */}
+      {suppliers.length > 0 && (
+        <div className="relative max-w-md">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Buscar proveedor por nombre, RIF o correo..."
+            className="w-full min-h-[42px] bg-card border border-border rounded-xl pl-10 pr-4 py-2 text-xs font-medium text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+          />
+        </div>
+      )}
+
       {/* Grid de Proveedores */}
-      {suppliers.length === 0 ? (
-        <div className="text-center py-16 bg-card border border-dashed border-border rounded-3xl space-y-3">
-          <Users size={36} className="mx-auto text-slate-400 opacity-50" />
-          <p className="text-sm font-bold text-foreground">No hay proveedores registrados</p>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Agrega tus proveedores comerciales para emitir órdenes de compra y conciliar inventario.
+      {filteredSuppliers.length === 0 ? (
+        <div className="text-center py-14 bg-card border border-dashed border-border rounded-3xl space-y-3 px-4">
+          <Users size={36} className="mx-auto text-muted-foreground opacity-50" />
+          <p className="text-sm font-bold text-foreground">
+            {searchTerm ? 'Sin coincidencias en proveedores' : 'No hay proveedores registrados'}
           </p>
+          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+            {searchTerm
+              ? 'Prueba buscando con otro nombre, RIF o limpia el filtro.'
+              : 'Agrega tus proveedores comerciales para emitir órdenes de compra y conciliar inventario.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => (searchTerm ? setSearchTerm('') : setIsModalOpen(true))}
+            className="btn-base btn-secondary btn-sm inline-flex items-center gap-2 mt-1"
+          >
+            {searchTerm ? 'Limpiar búsqueda' : <><Plus size={14} /> Agregar Primer Proveedor</>}
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {suppliers.map((sup) => (
+          {filteredSuppliers.map((sup) => (
             <div key={sup.id} className="bg-card border border-border rounded-2xl p-5 shadow-xs hover:border-amber-500/30 transition-all space-y-3">
               <div className="flex items-start justify-between">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center font-black text-sm">

@@ -66,11 +66,13 @@ export default function GroomingPage() {
   const currentTenant = useTenantResolver();
   const session = useERPStore((s) => s.session);
   const actor = useActionActor();
-  const effectiveActor: ActionActor = actor || { 
-    email: session?.userEmail || 'groomer@rendorp.com', 
-    role: (session?.role as any) || 'technician',
-    token: session?.token
-  };
+  const effectiveActor: ActionActor | null = actor || (session?.userEmail
+    ? {
+        email: session.userEmail,
+        role: (session.role as any) || 'technician',
+        token: session.token,
+      }
+    : null);
   const { toast } = useToast();
   const viewMode = useViewModeStore((s) => s.viewMode);
   const tenantId = currentTenant?.id || '';
@@ -111,7 +113,7 @@ export default function GroomingPage() {
 
   // Carga de datos
   const loadData = async () => {
-    if (!tenantId) return;
+    if (!tenantId || !effectiveActor) return;
     setIsLoading(true);
     try {
       const [ordersRes, itemsRes, staffRes, configRes] = await Promise.all([
@@ -148,12 +150,12 @@ export default function GroomingPage() {
 
   useEffect(() => {
     loadData();
-  }, [tenantId]);
+  }, [tenantId, effectiveActor?.email]);
 
   // Registro de Check-In
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!petName.trim() || !ownerName.trim()) return;
+    if (!petName.trim() || !ownerName.trim() || !effectiveActor) return;
 
     const sizeConfig = PET_SIZES_CONFIG[selectedSize];
     const selectedServices: Array<{ name: string; priceUSD: number }> = [];
@@ -261,6 +263,7 @@ export default function GroomingPage() {
 
   // Mover de etapa en el pipeline
   const handleAdvanceStage = async (order: GroomingOrder, nextStage: GroomingOrder['stage']) => {
+    if (!effectiveActor) return;
     try {
       await updateGroomingStageAction(order.id, nextStage, {}, tenantId, effectiveActor);
       setOrders(orders.map(o => o.id === order.id ? { ...o, stage: nextStage } : o));
@@ -296,6 +299,7 @@ export default function GroomingPage() {
 
   // Despachar a Caja POS
   const handleSendToCashier = async (order: GroomingOrder) => {
+    if (!effectiveActor) return;
     try {
       const res = await sendGroomingOrderToCashierAction(order, tenantId, effectiveActor);
       if (res.success) {
@@ -402,7 +406,7 @@ export default function GroomingPage() {
         </button>
       </div>
 
-      {currentTab === 'equipo' && (
+      {currentTab === 'equipo' && effectiveActor && (
         <GroomerStaffTab
           staff={groomerStaff}
           onRefresh={loadData}
@@ -411,7 +415,7 @@ export default function GroomingPage() {
         />
       )}
 
-      {currentTab === 'tarifas' && (
+      {currentTab === 'tarifas' && effectiveActor && (
         <GroomingPricingTab
           services={servicesCatalog}
           pricingConfig={pricingConfig}
@@ -612,6 +616,31 @@ export default function GroomingPage() {
                     onChange={(e) => setBreed(e.target.value)}
                     className="w-full bg-background border border-border rounded-xl p-2.5 font-medium text-foreground"
                   />
+                </div>
+              </div>
+
+              {/* Selector de Tipo de Servicio */}
+              <div>
+                <label className="text-[11px] font-bold text-slate-500 block mb-1">Modalidad de Servicio *</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'full_groom', label: 'Baño & Corte' },
+                    { id: 'bath_only', label: 'Solo Baño (70%)' },
+                    { id: 'hygiene_only', label: 'Higiene Express' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setServiceType(opt.id as any)}
+                      className={`p-2 rounded-xl border text-center font-bold transition-all ${
+                        serviceType === opt.id
+                          ? 'bg-emerald-500/10 border-emerald-500 text-emerald-600'
+                          : 'border-border text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache';
 import { ActionActor } from './entities';
 import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
 import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
+import { calculateAVCO } from '@/lib/core/inventory/avcoEngine';
 import Decimal from 'decimal.js';
 import { isValidUUID, isTemporaryId, sanitizeUUID } from '@/lib/core/uuid';
 
@@ -59,15 +60,24 @@ async function generateNextDocumentNumber(tenantId: string, type: DocumentType):
   const prefix = prefixes[type] || 'DOC';
 
   try {
-    // 1. Buscar el último documento emitido de este tipo para obtener su correlativo numérico real
-    const { data: lastDoc } = await supabaseAdmin
+    // 1. Buscar el último documento emitido de este tipo (excluyendo GAS-/COM-/JE- que contaminan el correlativo)
+    let seqQuery = supabaseAdmin
       .from('documents')
       .select('document_number')
       .eq('tenant_id', tenantId)
       .eq('type', type)
       .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(1);
+
+    if (type === 'purchase_order') {
+      seqQuery = seqQuery
+        .not('document_number', 'ilike', 'GAS-%')
+        .not('document_number', 'ilike', 'COM-%');
+    } else if (type === 'invoice') {
+      seqQuery = seqQuery.not('document_number', 'ilike', 'JE-%');
+    }
+
+    const { data: lastDoc } = await seqQuery.maybeSingle();
 
     let nextSeq = 1;
     if (lastDoc?.document_number) {
@@ -316,11 +326,25 @@ export async function getDocumentsAction(tenantId: string, type: DocumentType | 
 
     if (error) throw new Error(error.message);
 
-    // Filter in-memory when fallback types are used so work_orders and quotes don't overlap
+    // Filter in-memory when fallback types are used so internal entries/petty cash don't leak into business lists
     if (documents && type === 'work_order') {
       documents = documents.filter((doc: any) => doc.type === 'work_order' || doc.metadata?.actual_type === 'work_order');
     } else if (documents && type === 'quote') {
       documents = documents.filter((doc: any) => (doc.type === 'quote' || doc.type === 'quotation') && doc.metadata?.actual_type !== 'work_order');
+    } else if (documents && type === 'purchase_order') {
+      documents = documents.filter((doc: any) => {
+        const at = String(doc.metadata?.actual_type || '').toLowerCase();
+        if (at === 'petty_cash_expense' || at === 'inventory_restock' || doc.metadata?.category === 'caja_chica') return false;
+        if (doc.document_number?.startsWith('GAS-') || doc.document_number?.startsWith('COM-')) return false;
+        return true;
+      });
+    } else if (documents && type === 'invoice') {
+      documents = documents.filter((doc: any) => {
+        const at = String(doc.metadata?.actual_type || '').toLowerCase();
+        if (at === 'journal_entry' || at === 'whatsapp_log' || at === 'payroll_slip') return false;
+        if (doc.document_number?.startsWith('JE-')) return false;
+        return true;
+      });
     }
 
     return { success: true, documents: documents || [] };
@@ -330,11 +354,29 @@ export async function getDocumentsAction(tenantId: string, type: DocumentType | 
   }
 }
 
+function resolvePaymentFundAccount(method?: string) {
+  const m = String(method || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  if (['binance', 'binance_pay', 'usdt', 'crypto', 'cripto'].includes(m)) {
+    return { code: '1.1.01.04', name: 'Billeteras Digitales y Cripto (Binance / USDT)', isCashDrawer: false, isVes: false };
+  }
+  if (m.includes('zelle')) {
+    return { code: '1.1.01.03', name: 'Cuentas Bancarias y Digitales en Divisas (Zelle / USD)', isCashDrawer: false, isVes: false };
+  }
+  if (m === 'cash_ves') {
+    return { code: '1.1.01.06', name: 'Caja Efectivo Moneda Local (Bs)', isCashDrawer: true, isVes: true };
+  }
+  if (['card', 'tarjeta', 'transfer', 'transferencia', 'pago_movil', 'pagomovil', 'pos', 'bank', 'punto'].some((x) => m.includes(x))) {
+    return { code: '1.1.01.02', name: 'Bancos Nacionales (Pago Móvil / Transferencias / POS)', isCashDrawer: false, isVes: false };
+  }
+  return { code: '1.1.01.01', name: 'Caja Principal (Efectivo USD)', isCashDrawer: true, isVes: false };
+}
+
 export async function updateDocumentStatusAction(
   id: string,
   status: DocumentStatus,
   tenantId: string,
-  actor: ActionActor
+  actor: ActionActor,
+  paymentOptions?: { paymentMethod?: string; override3WayMatch?: boolean }
 ) {
   try {
     if (!id || !tenantId) throw new Error('ID y Empresa requeridos.');
@@ -351,7 +393,7 @@ export async function updateDocumentStatusAction(
     // Obtener estado actual del documento para gestionar transiciones coherentes
     const { data: currentDoc, error: fetchErr } = await supabaseAdmin
       .from('documents')
-      .select('id, status, metadata, type')
+      .select('id, status, metadata, type, document_number, total_amount')
       .eq('id', id)
       .eq('tenant_id', tenantId)
       .single();
@@ -362,22 +404,40 @@ export async function updateDocumentStatusAction(
 
     let targetStatus = status;
     const targetMetadata = { ...(currentDoc.metadata || {}) };
+    const isAlreadyReceived = currentDoc.status === 'received' || currentDoc.status === 'completed' || targetMetadata.delivery_status === 'received';
 
     if (status === 'paid') {
       const isAlreadyPaid = currentDoc.status === 'paid' || currentDoc.status === 'completed' || targetMetadata.payment_status === 'paid';
       if (isAlreadyPaid) {
         return { success: false, error: 'Esta orden ya fue marcada como pagada.' };
       }
+
+      // Guardia real de 3-Way Match cuando hubo discrepancia detectada
+      if (
+        (currentDoc.type === 'purchase_order' || (currentDoc as any).type === 'purchase') &&
+        targetMetadata.three_way_match &&
+        targetMetadata.three_way_match.matched === false &&
+        !paymentOptions?.override3WayMatch
+      ) {
+        return {
+          success: false,
+          error: 'Pago bloqueado: la conciliación 3-Way Match presenta discrepancias. Corrige la factura/recepción o autoriza como propietario.',
+        };
+      }
+
       targetMetadata.payment_status = 'paid';
       targetMetadata.paid_at = new Date().toISOString();
       targetMetadata.paid_by = actor.email;
+      if (paymentOptions?.paymentMethod) {
+        targetMetadata.payment_method = paymentOptions.paymentMethod;
+      }
 
       // Si ya fue recibida en almacén, el estado global pasa a 'completed' (Completada: Recibida y Pagada)
-      if (currentDoc.status === 'received' || targetMetadata.delivery_status === 'received') {
+      if (isAlreadyReceived) {
         targetStatus = 'completed';
       }
     } else if (status === 'annulled') {
-      if (currentDoc.status === 'received' || currentDoc.status === 'completed' || targetMetadata.delivery_status === 'received') {
+      if (isAlreadyReceived) {
         return { success: false, error: 'No se puede anular una orden cuya mercancía ya fue ingresada a inventario.' };
       }
       if (currentDoc.status === 'paid' || targetMetadata.payment_status === 'paid') {
@@ -402,20 +462,70 @@ export async function updateDocumentStatusAction(
 
     // Contabilizar pago a proveedor si es Orden de Compra pasando a 'paid' / 'completed'
     if (status === 'paid' && (currentDoc.type === 'purchase_order' || (currentDoc as any).type === 'purchase')) {
+      const chosenMethod = paymentOptions?.paymentMethod || targetMetadata.payment_method || 'cash_usd';
+      const fund = resolvePaymentFundAccount(chosenMethod);
+      const payAmt = new Decimal(Number((updatedDoc as any).total_amount || 0)).toDecimalPlaces(2).toNumber();
+
+      // Sincronizar salida de efectivo con sesión de Caja POS abierta si el pago sale de gaveta
+      if (fund.isCashDrawer && payAmt > 0) {
+        try {
+          const { data: tRow } = await supabaseAdmin
+            .from('tenants')
+            .select('metadata')
+            .eq('id', tenantId)
+            .maybeSingle();
+          const tMeta = (tRow?.metadata as any) || {};
+          const sessions = Array.isArray(tMeta.cash_sessions) ? [...tMeta.cash_sessions] : [];
+          const openIdx = sessions.findIndex((s: any) => s.status === 'open');
+          if (openIdx >= 0) {
+            const activeSess = sessions[openIdx];
+            const sessRate = Number(activeSess.exchangeRate) || Number(tMeta.exchange_rate?.rate) || 849.56;
+            const amtUsd = payAmt;
+            const amtVes = fund.isVes ? new Decimal(amtUsd).times(sessRate).toDecimalPlaces(2).toNumber() : 0;
+            const mv = {
+              id: `CM-PO-${Date.now().toString().slice(-6)}`,
+              type: 'out',
+              amountUSD: fund.isVes ? 0 : amtUsd,
+              amountVES: amtVes,
+              amountTotalUSD: amtUsd,
+              reason: `Pago Orden de Compra ${currentDoc.document_number || ''}`.trim(),
+              createdAt: new Date().toISOString(),
+              createdBy: actor.email,
+              document_id: updatedDoc.id,
+            };
+            sessions[openIdx] = {
+              ...activeSess,
+              cash_movements: [...(activeSess.cash_movements || []), mv],
+            };
+            await supabaseAdmin
+              .from('tenants')
+              .update({ metadata: { ...tMeta, cash_sessions: sessions } })
+              .eq('id', tenantId);
+          }
+        } catch {
+          // non-fatal si no hay sesión de caja
+        }
+      }
+
       try {
         const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
-        const payAmt = new Decimal(Number((updatedDoc as any).total_amount || 0)).toDecimalPlaces(2).toNumber();
         if (contCheck.authorized && payAmt > 0) {
+          // Si ya fue recibida, cancela Pasivo 2.1.01.01; si se paga antes de recibir, registra Anticipo 1.1.04.05
+          const debitAccCode = isAlreadyReceived ? '2.1.01.01' : '1.1.04.05';
+          const debitAccName = isAlreadyReceived
+            ? 'Proveedores Nacionales por Pagar (AP)'
+            : 'Anticipos Entregados a Proveedores';
+
           const payLines = [
             {
-              account_code: '2.1.01.01',
-              account_name: 'Proveedores Nacionales por Pagar (AP)',
+              account_code: debitAccCode,
+              account_name: debitAccName,
               debit: payAmt,
               credit: 0,
             },
             {
-              account_code: '1.1.01.01',
-              account_name: 'Caja Principal (Efectivo USD)',
+              account_code: fund.code,
+              account_name: fund.name,
               debit: 0,
               credit: payAmt,
             },
@@ -441,6 +551,7 @@ export async function updateDocumentStatusAction(
                 metadata: {
                   actual_type: 'journal_entry',
                   source_document_id: updatedDoc.id,
+                  payment_method: chosenMethod,
                   notes: `Pago a proveedor ${(updatedDoc as any).document_number || ''}`,
                   journal_lines: payLines,
                   timestamp: new Date().toISOString(),
@@ -452,6 +563,16 @@ export async function updateDocumentStatusAction(
       } catch {
         // non-fatal
       }
+
+      await writeAuditLog({
+        tenant_id: tenantId,
+        actor_email: actor.email,
+        actor_role: actor.role,
+        action: 'purchase_order.paid',
+        target_type: 'document',
+        target_id: updatedDoc.id,
+        metadata: { doc_number: currentDoc.document_number, amount: payAmt, method: chosenMethod },
+      });
     }
 
     revalidatePath('/compras');
@@ -515,21 +636,62 @@ export async function receivePurchaseOrderAction(
         try {
           const { data: itemData } = await supabaseAdmin
             .from('items')
-            .select('id, stock, name')
+            .select('*')
             .eq('id', cleanItemId)
             .eq('tenant_id', tenantId)
             .maybeSingle();
 
-          if (itemData) {
-            const currentStock = Number(itemData.stock || 0);
+          if (itemData && itemData.type !== 'service') {
+            const currentStock = Number(itemData.stock ?? itemData.stock_quantity ?? itemData.quantity ?? 0);
+            const currentCost = Number(itemData.cost || 0);
             const addedQty = Number(line.quantity || 0);
-            const newStock = currentStock + addedQty;
+            const unitCost = Number((line as any).unit_price || (line as any).cost || currentCost || 0);
+            if (addedQty <= 0) continue;
 
-            await supabaseAdmin
+            const avcoRes = calculateAVCO({
+              currentStock,
+              currentCost,
+              newPurchasedQuantity: addedQty,
+              newPurchasedUnitCost: unitCost,
+            });
+            const newStock = avcoRes.newStock;
+            const newAvgCost = unitCost > 0 ? avcoRes.newAverageCost : currentCost;
+
+            const useStockQtyCol = itemData.stock === undefined && itemData.stock_quantity !== undefined;
+            const stockPayload = useStockQtyCol
+              ? { stock_quantity: newStock, cost: newAvgCost }
+              : { stock: newStock, cost: newAvgCost };
+
+            const upRes = await supabaseAdmin
               .from('items')
-              .update({ stock: newStock })
+              .update(stockPayload)
               .eq('id', cleanItemId)
               .eq('tenant_id', tenantId);
+
+            if (upRes.error && (upRes.error.message.includes('stock') || upRes.error.message.includes('column'))) {
+              await supabaseAdmin
+                .from('items')
+                .update({ stock_quantity: newStock, cost: newAvgCost })
+                .eq('id', cleanItemId)
+                .eq('tenant_id', tenantId);
+            }
+
+            await writeAuditLog({
+              tenant_id: tenantId,
+              actor_email: actor.email,
+              actor_role: actor.role,
+              action: 'item.updated',
+              target_type: 'item',
+              target_id: cleanItemId,
+              metadata: {
+                name: itemData.name,
+                change: addedQty,
+                previous_stock: currentStock,
+                new_stock: newStock,
+                new_avco_cost: newAvgCost,
+                reason: `Recepción OC ${po.document_number}`,
+              },
+            });
 
             try {
               await supabaseAdmin
@@ -584,8 +746,11 @@ export async function receivePurchaseOrderAction(
       const subAmt = new Decimal(Number(po.subtotal_amount ?? (totalAmt - taxAmt))).toDecimalPlaces(2).toNumber();
 
       if (contCheck.authorized && totalAmt > 0) {
-        const creditCode = isAlreadyPaid ? '1.1.01.01' : '2.1.01.01';
-        const creditName = isAlreadyPaid ? 'Caja Principal (Efectivo USD)' : 'Proveedores Nacionales por Pagar (AP)';
+        // Si ya fue pagada antes de recibir, compensar el Anticipo a Proveedores 1.1.04.05 (cero doble descuento a Caja)
+        const creditCode = isAlreadyPaid ? '1.1.04.05' : '2.1.01.01';
+        const creditName = isAlreadyPaid
+          ? 'Anticipos Entregados a Proveedores (Compensado)'
+          : 'Proveedores Nacionales por Pagar (AP)';
         const receiptLines = [
           {
             account_code: '1.1.03.01',

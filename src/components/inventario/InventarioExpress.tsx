@@ -43,7 +43,7 @@ export function InventarioExpress({
   const router = useRouter();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeTab, setActiveTab] = useState<'all' | 'products' | 'services'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'products' | 'services' | 'critical'>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
   // Categorías Únicas
@@ -56,14 +56,21 @@ export function InventarioExpress({
   }, [items]);
 
   // Contadores simples
-  const { physicalCount, serviceCount, totalCount } = useMemo(() => {
+  const { physicalCount, serviceCount, criticalCount, totalCount } = useMemo(() => {
     let physical = 0;
     let service = 0;
+    let critical = 0;
     items.forEach((i) => {
-      if (i.type === 'service') service++;
-      else physical++;
+      if (i.type === 'service') {
+        service++;
+      } else {
+        physical++;
+        const stock = Number((i as any).stock ?? i.stock_quantity ?? 0);
+        const min = Number(i.metadata?.min_stock ?? 5);
+        if (stock <= min) critical++;
+      }
     });
-    return { physicalCount: physical, serviceCount: service, totalCount: items.length };
+    return { physicalCount: physical, serviceCount: service, criticalCount: critical, totalCount: items.length };
   }, [items]);
 
   // Filtrado reactivo táctil
@@ -72,6 +79,12 @@ export function InventarioExpress({
       const isService = item.type === 'service';
       if (activeTab === 'products' && isService) return false;
       if (activeTab === 'services' && !isService) return false;
+      if (activeTab === 'critical') {
+        if (isService) return false;
+        const stock = Number((item as any).stock ?? item.stock_quantity ?? 0);
+        const min = Number(item.metadata?.min_stock ?? 5);
+        if (stock > min) return false;
+      }
 
       // Filtro de búsqueda
       if (searchTerm.trim()) {
@@ -115,15 +128,15 @@ export function InventarioExpress({
         </button>
       </div>
 
-      {/* 2. Pestañas Grandes Táctiles (Todos / Productos / Servicios) */}
-      <div className="flex bg-slate-100 dark:bg-slate-800/80 p-1.5 rounded-2xl gap-1.5 border border-border/60">
+      {/* 2. Pestañas Grandes Táctiles (Todos / Físicos / Servicios / Críticos) */}
+      <div className="grid grid-cols-4 bg-muted p-1.5 rounded-2xl gap-1 border border-border/60">
         <button
           type="button"
           onClick={() => setActiveTab('all')}
-          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black transition-all text-center ${
+          className={`min-h-[42px] py-2 px-2 rounded-xl text-[11px] font-black transition-all text-center ${
             activeTab === 'all'
-              ? 'bg-white dark:bg-slate-700 shadow-sm text-foreground'
-              : 'text-slate-500 hover:text-foreground'
+              ? 'bg-card shadow-sm text-foreground'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
           Todos ({totalCount})
@@ -131,24 +144,37 @@ export function InventarioExpress({
         <button
           type="button"
           onClick={() => setActiveTab('products')}
-          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black transition-all text-center flex items-center justify-center gap-1.5 ${
+          className={`min-h-[42px] py-2 px-2 rounded-xl text-[11px] font-black transition-all text-center flex items-center justify-center gap-1 ${
             activeTab === 'products'
-              ? 'bg-white dark:bg-slate-700 shadow-sm text-primary'
-              : 'text-slate-500 hover:text-foreground'
+              ? 'bg-card shadow-sm text-primary'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Package size={14} /> Físicos ({physicalCount})
+          <Package size={13} /> {physicalCount}
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('services')}
-          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black transition-all text-center flex items-center justify-center gap-1.5 ${
+          className={`min-h-[42px] py-2 px-2 rounded-xl text-[11px] font-black transition-all text-center flex items-center justify-center gap-1 ${
             activeTab === 'services'
-              ? 'bg-white dark:bg-slate-700 shadow-sm text-fuchsia-600 dark:text-fuchsia-400'
-              : 'text-slate-500 hover:text-foreground'
+              ? 'bg-card shadow-sm text-fuchsia-600 dark:text-fuchsia-400'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Sparkles size={14} /> Servicios ({serviceCount})
+          <Sparkles size={13} /> {serviceCount}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('critical')}
+          className={`min-h-[42px] py-2 px-2 rounded-xl text-[11px] font-black transition-all text-center flex items-center justify-center gap-1 ${
+            activeTab === 'critical'
+              ? 'bg-card shadow-sm text-danger'
+              : criticalCount > 0
+                ? 'text-danger hover:bg-danger-50'
+                : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <AlertTriangle size={13} /> {criticalCount}
         </button>
       </div>
 

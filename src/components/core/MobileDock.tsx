@@ -282,23 +282,21 @@ export function MobileDock() {
               <Link 
                 key={item.id} 
                 href={item.href}
-                className="flex-1 flex flex-col items-center justify-center relative py-1 rounded-2xl transition-all btn-haptic group"
+                className={`flex-1 min-h-[44px] flex flex-col items-center justify-center relative py-1 rounded-2xl transition-all btn-haptic group ${
+                  isActive ? 'bg-primary/10' : ''
+                }`}
               >
                 <div
                   className={`flex items-center justify-center transition-transform duration-200 ${
-                    isActive ? 'scale-110 -translate-y-0.5 text-primary font-bold' : 'text-slate-500 dark:text-slate-400 group-hover:text-foreground'
+                    isActive ? 'scale-105 text-primary font-bold' : 'text-muted-foreground group-hover:text-foreground'
                   }`}
                 >
                   <IconComponent size={20} strokeWidth={isActive ? 2.5 : 2} />
                 </div>
 
-                <span className={`text-[10px] font-bold mt-1 tracking-tight transition-colors ${isActive ? 'text-primary' : 'text-slate-400 dark:text-slate-500'}`}>
+                <span className={`text-[10px] font-bold mt-0.5 tracking-tight transition-colors ${isActive ? 'text-primary' : 'text-muted-foreground'}`}>
                   {item.label}
                 </span>
-
-                {isActive && (
-                  <div className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-primary transition-all duration-200" />
-                )}
               </Link>
             );
           })}
@@ -308,24 +306,22 @@ export function MobileDock() {
             <button
               type="button"
               onClick={() => setIsMoreOpen(true)}
-              className="flex-1 flex flex-col items-center justify-center relative py-1 rounded-2xl transition-all btn-haptic group"
+              className={`flex-1 min-h-[44px] flex flex-col items-center justify-center relative py-1 rounded-2xl transition-all btn-haptic group ${
+                isMoreOpen || isCurrentInMore ? 'bg-primary/10' : ''
+              }`}
               title="Ver todos los módulos activos"
             >
               <div
                 className={`flex items-center justify-center transition-transform duration-200 ${
-                  isMoreOpen || isCurrentInMore ? 'scale-110 -translate-y-0.5 text-primary font-bold' : 'text-slate-500 dark:text-slate-400 group-hover:text-foreground'
+                  isMoreOpen || isCurrentInMore ? 'scale-105 text-primary font-bold' : 'text-muted-foreground group-hover:text-foreground'
                 }`}
               >
                 <LayoutGrid size={20} strokeWidth={isMoreOpen || isCurrentInMore ? 2.5 : 2} />
               </div>
 
-              <span className={`text-[10px] font-bold mt-1 tracking-tight transition-colors ${isMoreOpen || isCurrentInMore ? 'text-primary' : 'text-slate-400 dark:text-slate-500'}`}>
+              <span className={`text-[10px] font-bold mt-0.5 tracking-tight transition-colors ${isMoreOpen || isCurrentInMore ? 'text-primary' : 'text-muted-foreground'}`}>
                 Más
               </span>
-
-              {(isMoreOpen || isCurrentInMore) && (
-                <div className="absolute -bottom-1 w-1.5 h-1.5 rounded-full bg-primary transition-all duration-200" />
-              )}
             </button>
           )}
         </nav>

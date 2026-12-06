@@ -12,6 +12,7 @@ import {
   SimulateStockResult 
 } from '@/types/production';
 import { convertUoM } from '@/lib/core/inventory/uomEngine';
+import { calculateAVCO } from '@/lib/core/inventory/avcoEngine';
 import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
 import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import Decimal from 'decimal.js';
@@ -545,8 +546,15 @@ export async function executeProductionOrderAction(
         ? resolveStockAndConversion(matched, neededInRecipeUnit, ing.unit)
         : { stockInRecipeUnit: 0 };
 
+      if (!matched) {
+        return {
+          success: false,
+          error: `El insumo "${ing.raw_material_name}" no está vinculado o disponible en el inventario.`
+        };
+      }
+
       // Si el ítem existe en inventario pero el stock no alcanza
-      if (matched && stockInRecipeUnit < neededInRecipeUnit) {
+      if (stockInRecipeUnit < neededInRecipeUnit) {
         return {
           success: false,
           error: `Stock insuficiente de "${ing.raw_material_name}". Se requieren ${Math.round(neededInRecipeUnit * 1000) / 1000} ${ing.unit} (incluye merma) y solo hay ${Math.round(stockInRecipeUnit * 1000) / 1000} ${ing.unit} disponibles.`
@@ -566,17 +574,19 @@ export async function executeProductionOrderAction(
         const currentStock = Number(matched.stock_quantity ?? matched.stock ?? 0);
         const newStock = Math.max(0, Math.round((currentStock - neededInItemUnit) * 1000) / 1000);
 
-        // Actualizar stock con fallback
+        // Actualizar stock con fallback (strict tenant_id)
         let updateRes = await supabaseAdmin
           .from('items')
           .update({ stock_quantity: newStock })
-          .eq('id', matched.id);
+          .eq('id', matched.id)
+          .eq('tenant_id', tenantId);
 
         if (updateRes.error && (updateRes.error.message.includes('stock_quantity') || updateRes.error.message.includes('column'))) {
           await supabaseAdmin
             .from('items')
             .update({ stock: newStock })
-            .eq('id', matched.id);
+            .eq('id', matched.id)
+            .eq('tenant_id', tenantId);
         }
       }
 
@@ -612,24 +622,34 @@ export async function executeProductionOrderAction(
     if (matchedFinished) {
       finishedItemId = matchedFinished.id;
       const currentStock = Number(matchedFinished.stock_quantity ?? matchedFinished.stock ?? 0);
-      const newStock = currentStock + totalUnitsProduced;
+      const currentCost = Number(matchedFinished.cost || 0);
+      const avco = calculateAVCO({
+        currentStock,
+        currentCost,
+        newPurchasedQuantity: totalUnitsProduced,
+        newPurchasedUnitCost: unitCost,
+      });
+      const newStock = avco.newStock;
+      const weightedUnitCost = unitCost > 0 ? avco.newAverageCost : currentCost;
 
       let updateFinished = await supabaseAdmin
         .from('items')
         .update({
           stock_quantity: newStock,
-          cost: unitCost // Actualizar costo unitario de producción
+          cost: weightedUnitCost
         })
-        .eq('id', matchedFinished.id);
+        .eq('id', matchedFinished.id)
+        .eq('tenant_id', tenantId);
 
       if (updateFinished.error && (updateFinished.error.message.includes('stock_quantity') || updateFinished.error.message.includes('column'))) {
         await supabaseAdmin
           .from('items')
           .update({
             stock: newStock,
-            cost: unitCost
+            cost: weightedUnitCost
           })
-          .eq('id', matchedFinished.id);
+          .eq('id', matchedFinished.id)
+          .eq('tenant_id', tenantId);
       }
     } else {
       // Si el producto terminado no existe aún en items, lo creamos automáticamente
@@ -705,20 +725,38 @@ export async function executeProductionOrderAction(
       const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
       const costDec = new Decimal(Number(totalProductionCost || 0)).toDecimalPlaces(2);
       if (contCheck.authorized && costDec.greaterThan(0)) {
-        const mrpLines = [
+        const extraCostPerBatch = (recipe.extra_costs || []).reduce((sum, ec) => sum + Number(ec.amount || 0), 0);
+        const extraCostDec = new Decimal(extraCostPerBatch)
+          .times(batches)
+          .times(wasteMultiplier)
+          .toDecimalPlaces(2);
+        const boundedExtraDec = extraCostDec.greaterThan(costDec) ? costDec : extraCostDec;
+        const materialsCostDec = costDec.minus(boundedExtraDec).toDecimalPlaces(2);
+
+        const mrpLines: { account_code: string; account_name: string; debit: number; credit: number }[] = [
           {
             account_code: '1.1.03.05',
             account_name: 'Productos Terminados (MRP)',
             debit: costDec.toNumber(),
             credit: 0,
           },
-          {
+        ];
+        if (materialsCostDec.greaterThan(0)) {
+          mrpLines.push({
             account_code: '1.1.03.02',
             account_name: 'Inventario de Materias Primas e Insumos',
             debit: 0,
-            credit: costDec.toNumber(),
-          },
-        ];
+            credit: materialsCostDec.toNumber(),
+          });
+        }
+        if (boundedExtraDec.greaterThan(0)) {
+          mrpLines.push({
+            account_code: '5.1.03',
+            account_name: 'Costos Indirectos y Mano de Obra Aplicados (MRP)',
+            debit: 0,
+            credit: boundedExtraDec.toNumber(),
+          });
+        }
         const kRes = await createKernelJournalEntry({
           tenant_id: tenantId,
           document_id: orderDoc.id,

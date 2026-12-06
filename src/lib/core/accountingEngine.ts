@@ -110,15 +110,20 @@ export function buildInvoiceJournalLines(invoice: Document): JournalEntryLine[] 
   }
 
   const cartLines = Array.isArray(meta.cart_lines) ? meta.cart_lines : [];
+  const isDebtPayment = Boolean(meta.is_debt_payment || Number(meta.debt_payment_amount || 0) > 0);
   const hasExplicitSourceService = SERVICE_SOURCES.has(String(meta.source || '').toLowerCase());
   const allCartAreServices =
     cartLines.length > 0 && cartLines.every((cl: any) => cl.type === 'service');
   const isServiceSale = hasExplicitSourceService || allCartAreServices;
 
-  const revenueAccountCode = isServiceSale ? '4.1.02' : '4.1.01';
-  const revenueAccountName = isServiceSale
-    ? 'Ingresos por Servicios Profesionales, Clínicos y Estéticos'
-    : 'Ventas de Productos y Mercancías';
+  const revenueAccountCode = isDebtPayment
+    ? '1.1.02.01'
+    : (isServiceSale ? '4.1.02' : '4.1.01');
+  const revenueAccountName = isDebtPayment
+    ? 'Clientes Nacionales / Comerciales por Cobrar (AR)'
+    : isServiceSale
+      ? 'Ingresos por Servicios Profesionales, Clínicos y Estéticos'
+      : 'Ventas de Productos y Mercancías';
 
   const lines: JournalEntryLine[] = [
     ...debitLines,
@@ -240,7 +245,7 @@ export function buildInvoiceJournalLines(invoice: Document): JournalEntryLine[] 
   if (!diff.isZero()) {
     if (diff.abs().lessThanOrEqualTo(0.02)) {
       const salesLine = lines.find(
-        (l) => l.account_code === '4.1.01' || l.account_code === '4.1.02' || l.account_code === '4.1.03'
+        (l) => l.account_code === '4.1.01' || l.account_code === '4.1.02' || l.account_code === '4.1.03' || (l.account_code === '1.1.02.01' && l.credit > 0)
       );
       if (salesLine) {
         salesLine.credit = new Decimal(salesLine.credit).plus(diff).toDecimalPlaces(2).toNumber();

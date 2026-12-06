@@ -1,7 +1,7 @@
 'use server';
 
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { calculateTaxes, LocalizationCode } from '@/lib/core/taxEngine';
+import { calculateTaxes, buildTenantTaxConfig, LocalizationCode } from '@/lib/core/taxEngine';
 import { generateJournalEntryForInvoice } from '@/lib/core/accountingEngine';
 import { writeAuditLog } from '@/lib/core/auditLogger';
 import { checkPermission, UserRole } from '@/lib/rbac';
@@ -209,7 +209,7 @@ export async function processSecureCheckout(
     for (const [itemId, totalDemand] of Array.from(aggregatedDemand.entries())) {
       const realItem = dbItems.find(i => i.id === itemId);
       if (realItem) {
-        if (realItem.type === 'product') {
+        if (realItem.type !== 'service') {
           const itemStock = realItem.stock !== undefined ? realItem.stock : realItem.stock_quantity;
           if (itemStock !== null && itemStock !== undefined && itemStock < totalDemand) {
             throw new Error(`Stock insuficiente para: ${realItem.name} (disponible: ${itemStock}, solicitado: ${totalDemand})`);
@@ -261,56 +261,43 @@ export async function processSecureCheckout(
     // CAPA 6: Motor Bimoneda e Impuestos Localizados del Tenant
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     let taxResult;
-    if (chargeTaxes) {
-      let effectiveTaxConfig: any = localizationCode;
-      try {
-        const { data: tenantTaxRow } = await supabaseAdmin
-          .from('tenants')
-          .select('metadata')
-          .eq('id', tenantId)
-          .maybeSingle();
-        const tm = (tenantTaxRow?.metadata as any) || {};
-        if (tm.tax_config) {
-          effectiveTaxConfig = tm.tax_config;
-        } else if (tm.fiscal_settings) {
-          const fs = tm.fiscal_settings;
-          const rawRate = typeof fs.tax_rate === 'number' ? fs.tax_rate : 16;
-          const igtfRate = typeof fs.igtf_rate === 'number' ? fs.igtf_rate : 3;
-          effectiveTaxConfig = {
-            defaultTaxName: 'IVA',
-            defaultTaxRate: rawRate > 1 ? rawRate / 100 : rawRate,
-            enableSurcharges: Boolean(fs.enable_igtf),
-            surcharges: fs.enable_igtf
-              ? [
-                  {
-                    name: `IGTF (${igtfRate}%)`,
-                    rate: igtfRate > 1 ? igtfRate / 100 : igtfRate,
-                    appliesTo: 'total_with_vat',
-                    paymentMethods: ['cash_usd', 'cash', 'zelle', 'binance', 'binance_pay', 'usdt', 'crypto'],
-                    enabled: true,
-                  },
-                ]
-              : [],
-            localizationCode,
-          };
-        }
-      } catch {
-        // Fallback a localizationCode
+    let tenantTaxId = 'J-000000000';
+    let tenantFiscalRange = 'Desde N° 00-000001 hasta N° 00-500000';
+    try {
+      const { data: tenantRow } = await supabaseAdmin
+        .from('tenants')
+        .select('tax_id, metadata')
+        .eq('id', tenantId)
+        .maybeSingle();
+      const tm = (tenantRow?.metadata as any) || {};
+      const rawSellerTax = tenantRow?.tax_id || tm.rif || tm.tax_id || '';
+      if (rawSellerTax) tenantTaxId = sanitizeVenezuelanTaxId(String(rawSellerTax));
+      if (tm.fiscal_control_range) tenantFiscalRange = String(tm.fiscal_control_range);
+
+      if (chargeTaxes) {
+        const effectiveTaxConfig = buildTenantTaxConfig(tm, localizationCode);
+        taxResult = calculateTaxes(subtotalDecimal.toNumber(), effectiveTaxConfig, paymentMethod, paymentBreakdown);
+      } else {
+        taxResult = {
+          subtotal: subtotalDecimal.toNumber(),
+          taxAmount: 0,
+          total: subtotalDecimal.toNumber(),
+          details: {
+            taxRate: 0,
+            taxName: 'EXEMPT',
+            surcharges: [],
+          },
+        };
       }
-      taxResult = calculateTaxes(subtotalDecimal.toNumber(), effectiveTaxConfig, paymentMethod);
-    } else {
-      taxResult = {
-        subtotal: subtotalDecimal.toNumber(),
-        taxAmount: 0,
-        total: subtotalDecimal.toNumber(),
-        details: {
-          taxRate: 0,
-          igtfRate: 0,
-          igtfAmount: 0,
-          baseIgtf: 0,
-          chargeTaxes: false
-        }
-      };
+    } catch {
+      taxResult = chargeTaxes
+        ? calculateTaxes(subtotalDecimal.toNumber(), localizationCode, paymentMethod, paymentBreakdown)
+        : {
+            subtotal: subtotalDecimal.toNumber(),
+            taxAmount: 0,
+            total: subtotalDecimal.toNumber(),
+            details: { taxRate: 0, taxName: 'EXEMPT', surcharges: [] },
+          };
     }
     const exchangeData = await getExchangeRate('VES', tenantId);
     const totalLocal = convertUSDToLocal(taxResult.total, exchangeData.rate);
@@ -374,7 +361,7 @@ export async function processSecureCheckout(
         docNumber,
         controlNumber,
         issueTimestamp,
-        tenantId.slice(0, 8),
+        tenantTaxId,
         customerSnapshot?.snapshot_tax_id || 'V-GENERICO',
         totalLocal.toFixed(2),
         (taxResult.taxAmount * exchangeData.rate).toFixed(2),
@@ -383,7 +370,7 @@ export async function processSecureCheckout(
 
       const digitalHashSha256 = generateFiscalHashSha256(canonicalData);
       const qrPayload = buildFiscalQRPayload({
-        sellerTaxId: 'J-RENDO',
+        sellerTaxId: tenantTaxId,
         buyerTaxId: customerSnapshot?.snapshot_tax_id || 'V-GENERICO',
         documentNumber: docNumber,
         controlNumber,
@@ -396,8 +383,9 @@ export async function processSecureCheckout(
       providencia00093Meta = {
         providencia: 'SNAT/2026/00093',
         gaceta_oficial: '43.484',
+        seller_tax_id: tenantTaxId,
         control_number: controlNumber,
-        control_range: 'Desde N° 00-000001 hasta N° 00-500000',
+        control_range: tenantFiscalRange,
         issue_timestamp: issueTimestamp,
         digital_hash_sha256: digitalHashSha256,
         qr_payload: qrPayload,
@@ -444,9 +432,11 @@ export async function processSecureCheckout(
           ...(extraMetadata || {}),
           cart_lines: documentLines.map((line: any) => ({
             item_id: line.item_id ?? line.itemId ?? null,
+            type: line.type || 'product',
             description: line.description,
             quantity: line.quantity,
             unit_price: line.unit_price,
+            unit_cost: line.unit_cost ?? 0,
             tax_amount: line.tax_amount,
             total: new Decimal(line.unit_price).times(line.quantity).toNumber(),
             original_base_price: line.original_base_price,
@@ -459,97 +449,7 @@ export async function processSecureCheckout(
 
     if (docError) throw docError;
 
-    // Si la venta tiene monto a crédito, actualizar automáticamente la deuda del cliente en el CRM
-    if (totalCreditAmount > 0 && entityData?.id && isValidUUID(entityData.id) && !isTemporaryId(entityData.id)) {
-      try {
-        const currentDebt = Number(entityData.metadata?.total_debt || 0);
-        const updatedDebt = currentDebt + totalCreditAmount;
-        await supabaseAdmin
-          .from('entities')
-          .update({
-            metadata: {
-              ...(entityData.metadata || {}),
-              total_debt: updatedDebt
-            },
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', entityData.id)
-          .eq('tenant_id', tenantId);
-
-        entityData.metadata = { ...(entityData.metadata || {}), total_debt: updatedDebt };
-      } catch (debtErr) {
-        console.warn('[checkout.ts] Advertencia al actualizar deuda de cliente:', debtErr);
-      }
-    }
-
-    // Si la venta es un abono o liquidación de deuda (o extraMetadata?.debt_payment_amount / is_debt_payment), rebajar automáticamente la deuda en el CRM
-    const isDebtPayment = Boolean(
-      (extraMetadata as any)?.is_debt_payment ||
-      (extraMetadata as any)?.debt_payment_amount ||
-      documentLines.some((l: any) => {
-        const desc = String(l.description || '').toLowerCase();
-        return desc.includes('abono') || desc.includes('liquidación de deuda') || desc.includes('pago de deuda') || desc.includes('liquidacion de deuda');
-      })
-    );
-
-    if (isDebtPayment && entityData?.id && isValidUUID(entityData.id) && !isTemporaryId(entityData.id)) {
-      try {
-        const amountPaidToDebt = Number((extraMetadata as any)?.debt_payment_amount ?? taxResult.total);
-        if (amountPaidToDebt > 0) {
-          const currentDebt = Number(entityData.metadata?.total_debt || 0);
-          const updatedDebt = Math.max(0, Math.round((currentDebt - amountPaidToDebt) * 100) / 100);
-          await supabaseAdmin
-            .from('entities')
-            .update({
-              metadata: {
-                ...(entityData.metadata || {}),
-                total_debt: updatedDebt
-              },
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', entityData.id)
-            .eq('tenant_id', tenantId);
-
-          entityData.metadata = { ...(entityData.metadata || {}), total_debt: updatedDebt };
-        }
-      } catch (debtErr) {
-        console.warn('[checkout.ts] Advertencia al rebajar deuda de cliente:', debtErr);
-      }
-    }
-
-    // Si la venta está vinculada a una cita de la agenda, marcarla automáticamente como pagada
-    if (appointmentId) {
-      try {
-        const { data: currentAppt } = await supabaseAdmin
-          .from('appointments')
-          .select('metadata')
-          .eq('id', appointmentId)
-          .eq('tenant_id', tenantId)
-          .maybeSingle();
-
-        const mergedApptMeta = {
-          ...(typeof currentAppt?.metadata === 'object' && currentAppt?.metadata !== null ? currentAppt.metadata : {}),
-          payment_status: 'paid',
-          paid_at: new Date().toISOString(),
-          invoice_id: newDoc.id,
-          invoice_number: newDoc.document_number,
-          paid_via_pos: true,
-        };
-
-        await supabaseAdmin
-          .from('appointments')
-          .update({
-            status: 'completed',
-            metadata: mergedApptMeta,
-          })
-          .eq('id', appointmentId)
-          .eq('tenant_id', tenantId);
-      } catch (apptErr) {
-        console.warn('[checkout.ts] Aviso: No se pudo actualizar metadata de cita:', apptErr);
-      }
-    }
-
-    // Líneas de la factura (sanitizadas para las columnas físicas de document_lines)
+    // Líneas de la factura (primero validar líneas e inventario antes de mutar CRM/Citas)
     const linesToInsert = documentLines.map(line => ({
       document_id: newDoc.id,
       item_id: line.item_id,
@@ -597,12 +497,12 @@ export async function processSecureCheckout(
 
       if (rpcErr) {
         console.warn('RPC decrement_item_stock no disponible, usando fallback:', rpcErr.message);
-        const realItem = dbItems.find(i => i.id === itemId);
-        const itemStock = realItem ? (realItem.stock !== undefined ? realItem.stock : realItem.stock_quantity) : null;
-        if (realItem && itemStock !== null && itemStock !== undefined) {
+        const currentItem = dbItems.find(i => i.id === itemId);
+        const itemStock = currentItem ? (currentItem.stock !== undefined ? currentItem.stock : currentItem.stock_quantity) : null;
+        if (currentItem && itemStock !== null && itemStock !== undefined) {
           if (itemStock < quantity) {
              itemFailed = true;
-             failReason = `Stock insuficiente para: ${realItem.name}`;
+             failReason = `Stock insuficiente para: ${currentItem.name}`;
           } else {
              const newStock = Math.max(0, itemStock - quantity);
              const { error: updateErr } = await supabaseAdmin.from('items').update({ stock: newStock }).eq('id', itemId).eq('tenant_id', tenantId);
@@ -617,7 +517,6 @@ export async function processSecureCheckout(
       }
 
       if (itemFailed) {
-        // [ROLLBACK INVENTARIO]: Revertir todos los descuentos anteriores exitosos
         for (const success of successfulDecrements) {
           const oldItem = dbItems.find(i => i.id === success.itemId);
           if (oldItem) {
@@ -631,12 +530,99 @@ export async function processSecureCheckout(
             }
           }
         }
-        // Destruir la factura huérfana
+        await supabaseAdmin.from('document_lines').delete().eq('document_id', newDoc.id);
         await supabaseAdmin.from('documents').delete().eq('id', newDoc.id).eq('tenant_id', tenantId);
         throw new Error(`Venta cancelada (Inventario Revertido): ${failReason}`);
       } else {
-        // Anotar éxito para posible rollback futuro
         successfulDecrements.push({ itemId, quantity });
+      }
+    }
+
+    // Mutar CRM/Deudas y Citas únicamente DESPUÉS de confirmar inventario y líneas
+    if (totalCreditAmount > 0 && entityData?.id && isValidUUID(entityData.id) && !isTemporaryId(entityData.id)) {
+      try {
+        const currentDebt = Number(entityData.metadata?.total_debt || 0);
+        const updatedDebt = new Decimal(currentDebt).plus(totalCreditAmount).toDecimalPlaces(2).toNumber();
+        await supabaseAdmin
+          .from('entities')
+          .update({
+            metadata: {
+              ...(entityData.metadata || {}),
+              total_debt: updatedDebt
+            },
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', entityData.id)
+          .eq('tenant_id', tenantId);
+
+        entityData.metadata = { ...(entityData.metadata || {}), total_debt: updatedDebt };
+      } catch (debtErr) {
+        console.warn('[checkout.ts] Advertencia al actualizar deuda de cliente:', debtErr);
+      }
+    }
+
+    const isDebtPayment = Boolean(
+      (extraMetadata as any)?.is_debt_payment ||
+      (extraMetadata as any)?.debt_payment_amount ||
+      documentLines.some((l: any) => {
+        const desc = String(l.description || '').toLowerCase();
+        return desc.includes('abono') || desc.includes('liquidación de deuda') || desc.includes('pago de deuda') || desc.includes('liquidacion de deuda');
+      })
+    );
+
+    if (isDebtPayment && entityData?.id && isValidUUID(entityData.id) && !isTemporaryId(entityData.id)) {
+      try {
+        const amountPaidToDebt = Number((extraMetadata as any)?.debt_payment_amount ?? taxResult.total);
+        if (amountPaidToDebt > 0) {
+          const currentDebt = Number(entityData.metadata?.total_debt || 0);
+          const updatedDebt = Math.max(0, new Decimal(currentDebt).minus(amountPaidToDebt).toDecimalPlaces(2).toNumber());
+          await supabaseAdmin
+            .from('entities')
+            .update({
+              metadata: {
+                ...(entityData.metadata || {}),
+                total_debt: updatedDebt
+              },
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', entityData.id)
+            .eq('tenant_id', tenantId);
+
+          entityData.metadata = { ...(entityData.metadata || {}), total_debt: updatedDebt };
+        }
+      } catch (debtErr) {
+        console.warn('[checkout.ts] Advertencia al rebajar deuda de cliente:', debtErr);
+      }
+    }
+
+    if (appointmentId) {
+      try {
+        const { data: currentAppt } = await supabaseAdmin
+          .from('appointments')
+          .select('metadata')
+          .eq('id', appointmentId)
+          .eq('tenant_id', tenantId)
+          .maybeSingle();
+
+        const mergedApptMeta = {
+          ...(typeof currentAppt?.metadata === 'object' && currentAppt?.metadata !== null ? currentAppt.metadata : {}),
+          payment_status: 'paid',
+          paid_at: new Date().toISOString(),
+          invoice_id: newDoc.id,
+          invoice_number: newDoc.document_number,
+          paid_via_pos: true,
+        };
+
+        await supabaseAdmin
+          .from('appointments')
+          .update({
+            status: 'completed',
+            metadata: mergedApptMeta,
+          })
+          .eq('id', appointmentId)
+          .eq('tenant_id', tenantId);
+      } catch (apptErr) {
+        console.warn('[checkout.ts] Aviso: No se pudo actualizar metadata de cita:', apptErr);
       }
     }
 
@@ -680,7 +666,11 @@ export async function processSecureCheckout(
       actorId: actor.email,
       total: taxResult.total,
       currency: 'USD',
-      items: cart.map(c => ({ itemId: c.itemId, quantity: c.quantity, unitPrice: 0 })),
+      items: documentLines.map((l: any) => ({
+        itemId: l.item_id || '',
+        quantity: l.quantity,
+        unitPrice: l.unit_price,
+      })),
       metadata: newDoc.metadata,
       timestamp: new Date().toISOString()
     });

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { Suspense, useEffect, useState } from 'react';
-import { Search, Bell, CheckCircle2, AlertTriangle, MessageCircle, X, Crown } from 'lucide-react';
+import { Search, Bell, CheckCircle2, AlertTriangle, MessageCircle, X, Crown, LayoutGrid } from 'lucide-react';
 import Link from 'next/link';
 import { useERPStore } from '@/store/useERPStore';
 import { ThemeToggle } from '@/components/theme/ThemeToggle';
@@ -86,8 +86,17 @@ export function FloatingHeader() {
               : 'bg-white/40 dark:bg-slate-900/40 shadow-sm border-white/20 dark:border-white/5 backdrop-blur-md hover:bg-white/60 dark:hover:bg-slate-900/60'
           }`}
         >
+          <Link
+            href="/dashboard"
+            className="w-11 h-11 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors btn-haptic shrink-0"
+            title="Ir a Módulos (Inicio)"
+            aria-label="Ir a Módulos"
+          >
+            <LayoutGrid size={18} />
+          </Link>
+
           {/* Breadcrumbs wrapped in Suspense - Oculto en móviles */}
-          <div className="hidden md:flex items-center pl-2 pr-1">
+          <div className="hidden md:flex items-center pl-1 pr-1">
             <Suspense fallback={<div className="text-xs text-slate-400">Cargando...</div>}>
               <Breadcrumbs />
             </Suspense>
@@ -100,8 +109,9 @@ export function FloatingHeader() {
           {/* Búsqueda (Command Palette Trigger) */}
           <button
             onClick={() => setIsSearchOpen(true)}
-            className="w-10 h-10 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-400 hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors btn-haptic group"
+            className="w-11 h-11 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors btn-haptic group"
             title="Buscar (Ctrl+K)"
+            aria-label="Buscar módulos o comandos"
           >
             <Search size={18} className="group-hover:scale-110 transition-transform" />
           </button>
@@ -112,8 +122,9 @@ export function FloatingHeader() {
           <div className="relative">
             <button 
               onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-              className="relative w-10 h-10 flex items-center justify-center rounded-full text-slate-600 dark:text-slate-400 hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors btn-haptic group"
+              className="relative w-11 h-11 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors btn-haptic group"
               title="Centro de Notificaciones"
+              aria-label="Notificaciones"
             >
               <Bell size={18} className="group-hover:animate-swing" />
               {unreadCount > 0 && (

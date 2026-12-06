@@ -71,6 +71,25 @@ export async function runContabilidadTests() {
   assert.equal(totalDebitMixed, totalCreditMixed, 'Partida doble cuadrada en pago mixto');
   console.log('  ✓ Pago mixto desglosado con exactitud en asientos contables');
 
+  // Test 5: Cobro/Abono de deuda previa CxC (no infla ventas 4.1.01)
+  console.log('6.5 Cobro de deuda previa (is_debt_payment) acredita 1.1.02.01 sin duplicar ingresos');
+  const debtPaymentInvoice: Document = {
+    ...cashInvoice,
+    id: 'inv-debt-pay-1',
+    subtotal_amount: 50,
+    tax_amount: 0,
+    total_amount: 50,
+    metadata: {
+      payment_method: 'cash_usd',
+      is_debt_payment: true,
+    },
+  };
+  const debtLines = buildInvoiceJournalLines(debtPaymentInvoice);
+  assert.equal(debtLines.find(l => l.account_code === '1.1.01.01')?.debit, 50, 'Caja recibe $50 del abono');
+  assert.equal(debtLines.find(l => l.account_code === '1.1.02.01')?.credit, 50, 'CxC 1.1.02.01 disminuye en $50');
+  assert.equal(debtLines.some(l => l.account_code.startsWith('4.1')), false, 'Abono CxC jamás vuelve a acreditar ventas 4.1.xx');
+  console.log('  ✓ Enrutamiento de abono CxC validado');
+
   console.log('✅ [06_contabilidad.test.ts] Todos los tests pasaron exitosamente.');
 }
 

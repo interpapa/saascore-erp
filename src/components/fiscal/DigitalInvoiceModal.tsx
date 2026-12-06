@@ -31,6 +31,8 @@ export function DigitalInvoiceModal({ isOpen, onClose, invoice }: DigitalInvoice
 
   if (!isOpen || !invoice) return null;
 
+  const activeTaxRate = invoice.lines.find((l) => l.taxCategory !== 'E')?.taxRate ?? 16;
+
   const handleCopyHash = () => {
     navigator.clipboard.writeText(invoice.digitalHashSha256);
     setCopiedHash(true);
@@ -190,7 +192,7 @@ export function DigitalInvoiceModal({ isOpen, onClose, invoice }: DigitalInvoice
               {/* Totales ticket */}
               <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px]">
                 <div className="flex justify-between">
-                  <span>Base Imponible (G 16%):</span>
+                  <span>Base Imponible (G {activeTaxRate}%):</span>
                   <span>${invoice.totals.taxableAmountUsd.toFixed(2)} / Bs {invoice.totals.taxableAmountVes.toFixed(2)}</span>
                 </div>
                 {invoice.totals.exemptAmountUsd > 0 && (
@@ -200,7 +202,7 @@ export function DigitalInvoiceModal({ isOpen, onClose, invoice }: DigitalInvoice
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>IVA (16%):</span>
+                  <span>IVA ({activeTaxRate}%):</span>
                   <span>${invoice.totals.ivaAmountUsd.toFixed(2)} / Bs {invoice.totals.ivaAmountVes.toFixed(2)}</span>
                 </div>
                 {invoice.totals.igtfAmountUsd > 0 && (
@@ -401,7 +403,7 @@ export function DigitalInvoiceModal({ isOpen, onClose, invoice }: DigitalInvoice
 
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between py-1 text-slate-600 dark:text-slate-400">
-                    <span>Base Imponible Gravada (G 16%):</span>
+                    <span>Base Imponible Gravada (G {activeTaxRate}%):</span>
                     <span className="font-mono font-medium">${invoice.totals.taxableAmountUsd.toFixed(2)} / Bs {invoice.totals.taxableAmountVes.toFixed(2)}</span>
                   </div>
 
@@ -413,7 +415,7 @@ export function DigitalInvoiceModal({ isOpen, onClose, invoice }: DigitalInvoice
                   )}
 
                   <div className="flex justify-between py-1 text-slate-600 dark:text-slate-400">
-                    <span>Impuesto al Valor Agregado IVA (16%):</span>
+                    <span>Impuesto al Valor Agregado IVA ({activeTaxRate}%):</span>
                     <span className="font-mono font-medium">${invoice.totals.ivaAmountUsd.toFixed(2)} / Bs {invoice.totals.ivaAmountVes.toFixed(2)}</span>
                   </div>
 

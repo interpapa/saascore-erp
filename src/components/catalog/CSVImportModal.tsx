@@ -52,19 +52,29 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
 
   const parseCSV = (text: string) => {
     try {
-      const lines = text.split('\n').filter(line => line.trim().length > 0);
+      const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0);
       if (lines.length < 2) {
         throw new Error('El archivo CSV debe tener al menos una fila de encabezados y una fila de datos.');
       }
 
-      const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, '').toLowerCase());
+      // Auto-detectar delimitador (; usado por Excel LATAM vs , estándar)
+      const headerLine = lines[0];
+      const commaCount = (headerLine.match(/,/g) || []).length;
+      const semiCount = (headerLine.match(/;/g) || []).length;
+      const delimiter = semiCount > commaCount ? ';' : ',';
+
+      const headers = headerLine.split(delimiter).map(h => h.trim().replace(/^"|"$/g, '').toLowerCase());
       
       const nameIdx = headers.findIndex(h => h.includes('nombre') || h.includes('name'));
-      const skuIdx = headers.findIndex(h => h.includes('sku') || h.includes('codigo') || h.includes('code'));
+      const skuIdx = headers.findIndex(h => h === 'sku' || h.includes('codigo') || h.includes('code'));
       const categoryIdx = headers.findIndex(h => h.includes('categoria') || h.includes('category'));
       const priceIdx = headers.findIndex(h => h.includes('precio') || h.includes('price'));
       const costIdx = headers.findIndex(h => h.includes('costo') || h.includes('cost'));
       const stockIdx = headers.findIndex(h => h.includes('stock') || h.includes('inventario') || h.includes('cantidad'));
+      const typeIdx = headers.findIndex(h => h === 'tipo' || h === 'type');
+      const minStockIdx = headers.findIndex(h => h.includes('min_stock') || h.includes('stock_minimo') || h.includes('minimo'));
+      const locationIdx = headers.findIndex(h => h.includes('ubicacion') || h.includes('location'));
+      const barcodeIdx = headers.findIndex(h => h.includes('barcode') || h.includes('barras'));
 
       if (nameIdx === -1) {
         throw new Error('No se encontró la columna "Nombre" o equivalente en el archivo.');
@@ -77,7 +87,6 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
       const previews: any[] = [];
 
       for (let i = 1; i < lines.length; i++) {
-        // Parse CSV line handling quotes properly
         const rowText = lines[i];
         const row = [];
         let inQuotes = false;
@@ -85,7 +94,7 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
         for (const char of rowText) {
           if (char === '"') {
             inQuotes = !inQuotes;
-          } else if (char === ',' && !inQuotes) {
+          } else if (char === delimiter && !inQuotes) {
             row.push(currentValue);
             currentValue = '';
           } else {
@@ -99,14 +108,22 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
         const name = row[nameIdx]?.trim().replace(/^"|"$/g, '');
         const sku = skuIdx !== -1 ? row[skuIdx]?.trim().replace(/^"|"$/g, '') : '';
         const category = categoryIdx !== -1 ? row[categoryIdx]?.trim().replace(/^"|"$/g, '') : 'General';
-        const priceText = row[priceIdx]?.trim().replace(/^"|"$/g, '').replace(/[^0-9.-]+/g,"");
+        const priceText = row[priceIdx]?.trim().replace(/^"|"$/g, '').replace(',', '.').replace(/[^0-9.-]+/g, '');
         const base_price = parseFloat(priceText) || 0;
         
-        const costText = costIdx !== -1 ? row[costIdx]?.trim().replace(/^"|"$/g, '').replace(/[^0-9.-]+/g,"") : '0';
+        const costText = costIdx !== -1 ? row[costIdx]?.trim().replace(/^"|"$/g, '').replace(',', '.').replace(/[^0-9.-]+/g, '') : '0';
         const cost = parseFloat(costText) || 0;
 
-        const stockText = stockIdx !== -1 ? row[stockIdx]?.trim().replace(/^"|"$/g, '').replace(/[^0-9.-]+/g,"") : '0';
-        const stock_quantity = parseInt(stockText, 10) || 0;
+        const stockText = stockIdx !== -1 ? row[stockIdx]?.trim().replace(/^"|"$/g, '').replace(',', '.').replace(/[^0-9.-]+/g, '') : '0';
+        const stock_quantity = parseFloat(stockText) || 0;
+
+        const rawType = typeIdx !== -1 ? row[typeIdx]?.trim().replace(/^"|"$/g, '').toLowerCase() : '';
+        const type: 'product' | 'service' = (rawType === 'service' || rawType === 'servicio') ? 'service' : 'product';
+
+        const minStockText = minStockIdx !== -1 ? row[minStockIdx]?.trim().replace(/^"|"$/g, '').replace(',', '.').replace(/[^0-9.-]+/g, '') : '';
+        const min_stock = minStockText ? (parseFloat(minStockText) || 0) : undefined;
+        const location = locationIdx !== -1 ? row[locationIdx]?.trim().replace(/^"|"$/g, '') : undefined;
+        const barcode = barcodeIdx !== -1 ? row[barcodeIdx]?.trim().replace(/^"|"$/g, '') : undefined;
 
         if (!name) continue;
 
@@ -117,7 +134,10 @@ export function CSVImportModal({ isOpen, onClose, onSuccess }: CSVImportModalPro
           base_price,
           cost,
           stock_quantity,
-          type: 'product'
+          type,
+          min_stock,
+          location,
+          barcode,
         };
 
         parsed.push(item);

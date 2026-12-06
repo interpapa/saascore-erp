@@ -116,21 +116,24 @@ export interface DigitalInvoicePayload {
  */
 export function formatFiscalTimestampWithSeconds(dateInput?: Date | string): string {
   const date = dateInput ? new Date(dateInput) : new Date();
-  
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  
-  let hours = date.getHours();
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const seconds = String(date.getSeconds()).padStart(2, '0');
-  
-  const ampm = hours >= 12 ? 'p.m.' : 'a.m.';
-  hours = hours % 12;
-  hours = hours ? hours : 12; // Formato 12 horas con a.m./p.m.
-  const hoursFormatted = String(hours).padStart(2, '0');
-  
-  return `${year}-${month}-${day} ${hoursFormatted}:${minutes}:${seconds} ${ampm}`;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).formatToParts(date);
+
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    map[p.type] = p.value;
+  }
+
+  const ampm = String(map.dayPeriod || '').toLowerCase().includes('pm') ? 'p.m.' : 'a.m.';
+  return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second} ${ampm}`;
 }
 
 /**
@@ -140,15 +143,15 @@ export function sanitizeVenezuelanTaxId(rawTaxId: string): string {
   if (!rawTaxId) return '';
   const clean = rawTaxId.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!clean) return '';
-  
+
   const validPrefixes = ['J', 'V', 'E', 'G', 'P'];
   const firstChar = clean[0];
-  
+
   if (validPrefixes.includes(firstChar)) {
     return `${firstChar}-${clean.substring(1)}`;
   }
-  // Si introdujeron solo números, por defecto 'J' si es de empresa o 'V' si es persona
-  return clean.length >= 8 && clean.startsWith('1') || clean.startsWith('2') || clean.startsWith('3')
+  // Si introdujeron solo números: cédulas naturales (>= 7-8 dígitos empezando en 1, 2 o 3) vs RIF empresa
+  return clean.length >= 7 && (clean.startsWith('1') || clean.startsWith('2') || clean.startsWith('3'))
     ? `V-${clean}`
     : `J-${clean}`;
 }
@@ -338,7 +341,13 @@ export function createProvidencia00093Document(params: {
   retentionVoucherNumber?: string;
   contingencyMode?: boolean;
 }): DigitalInvoicePayload {
-  // 1. Validaciones de integridad formal
+  // 1. Validaciones de integridad formal (Emisor + Receptor)
+  if (!params.seller.taxId || params.seller.taxId.trim().length === 0) {
+    throw new Error('Providencia SNAT/2026/00093: El RIF del emisor es obligatorio.');
+  }
+  if (!params.seller.fiscalAddress || params.seller.fiscalAddress.trim().length === 0) {
+    throw new Error('Providencia SNAT/2026/00093: El domicilio fiscal del emisor es obligatorio.');
+  }
   if (!params.buyer.fiscalAddress || params.buyer.fiscalAddress.trim().length === 0) {
     throw new Error('Providencia SNAT/2026/00093: El domicilio fiscal del comprador es de carácter obligatorio.');
   }

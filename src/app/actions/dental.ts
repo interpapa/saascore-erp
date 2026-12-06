@@ -6,6 +6,8 @@ import { validateUserTenantAccess } from '@/lib/core/tenantSecurity';
 import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import { ActionActor } from './entities';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
+import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
+import Decimal from 'decimal.js';
 import { OrthodonticCase, OrthodonticVisit, EndodonticRecord, PeriodonticRecord } from '@/types/dentalSpecialties';
 
 export interface ToothCondition {
@@ -508,10 +510,11 @@ export async function saveDentalEvolutionAction(
       return { success: false, error: insertErr?.message || 'Error al guardar la evolución médica.' };
     }
 
-    // Descontar inventario de insumos especiales consumidos (si aplica)
+    // Descontar inventario de insumos especiales consumidos y emitir asiento NIC 2 (5.1.02 vs 1.1.03.03)
+    let totalConsumableCostDec = new Decimal(0);
     if (payload.extraConsumables && payload.extraConsumables.length > 0) {
       for (const item of payload.extraConsumables) {
-        if (isValidUUID(item.itemId)) {
+        if (isValidUUID(item.itemId) && item.quantity > 0) {
           const { data: currentItem } = await supabaseAdmin
             .from('items')
             .select('*')
@@ -522,21 +525,85 @@ export async function saveDentalEvolutionAction(
           if (currentItem) {
             const currentQty = Number(currentItem.stock ?? currentItem.stock_quantity ?? currentItem.quantity ?? 0);
             const newQty = Math.max(0, currentQty - item.quantity);
+            const useStockQtyCol = currentItem.stock === undefined && currentItem.stock_quantity !== undefined;
             const updateResult = await supabaseAdmin
               .from('items')
-              .update({ stock: newQty })
+              .update(useStockQtyCol ? { stock_quantity: newQty } : { stock: newQty })
               .eq('id', item.itemId)
               .eq('tenant_id', tenantId);
 
             if (updateResult.error && (updateResult.error.message.includes('stock') || updateResult.error.message.includes('column'))) {
               await supabaseAdmin
                 .from('items')
-                .update({ stock_quantity: newQty })
+                .update(useStockQtyCol ? { stock: newQty } : { stock_quantity: newQty })
                 .eq('id', item.itemId)
                 .eq('tenant_id', tenantId);
             }
+
+            const unitCost = Number(currentItem.cost || 0);
+            if (unitCost > 0) {
+              totalConsumableCostDec = totalConsumableCostDec.plus(new Decimal(unitCost).times(item.quantity));
+            }
+
+            await writeAuditLog({
+              tenant_id: tenantId,
+              actor_email: actor.email,
+              actor_role: actor.role,
+              action: 'item.updated',
+              target_type: 'item',
+              target_id: item.itemId,
+              metadata: {
+                action: 'stock_adjustment',
+                name: currentItem.name,
+                delta: -item.quantity,
+                previousStock: currentQty,
+                newStock: newQty,
+                reason: `Consumo clínico en evolución dental (${record.id})`,
+              },
+            });
           }
         }
+      }
+    }
+
+    if (totalConsumableCostDec.toDecimalPlaces(2).greaterThan(0)) {
+      try {
+        const contCheck = await assertModuleEnabled(tenantId, 'contabilidad');
+        if (contCheck.authorized) {
+          const amt = totalConsumableCostDec.toDecimalPlaces(2).toNumber();
+          const lines = [
+            { account_code: '5.1.02', account_name: 'Costo de Servicios e Insumos Clínicos', debit: amt, credit: 0 },
+            { account_code: '1.1.03.03', account_name: 'Inventario de Insumos Clínicos y Descartables', debit: 0, credit: amt },
+          ];
+          const kRes = await createKernelJournalEntry({
+            tenant_id: tenantId,
+            document_id: record.id,
+            entry_date: new Date().toISOString(),
+            description: `Consumo Insumos Clínicos Odontología (${record.id.slice(0, 8)})`,
+            lines,
+          });
+          if (!kRes.success) {
+            await supabaseAdmin.from('documents').insert([{
+              tenant_id: tenantId,
+              entity_id: patientId,
+              type: 'invoice',
+              status: 'invoiced',
+              document_number: `JE-DEN-${Date.now().toString().slice(-6)}`,
+              subtotal_amount: amt,
+              tax_amount: 0,
+              total_amount: amt,
+              metadata: {
+                actual_type: 'journal_entry',
+                source_document_id: record.id,
+                notes: `Consumo Insumos Clínicos Odontología (${record.id.slice(0, 8)})`,
+                journal_lines: lines,
+                timestamp: new Date().toISOString(),
+              },
+            }]);
+          }
+        }
+      } catch {
+        // non-fatal
       }
     }
 

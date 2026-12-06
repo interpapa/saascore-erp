@@ -1169,12 +1169,12 @@ export default function InventarioPage() {
                     <th className="p-3.5">SKU / Ref</th>
                     <th className="p-3.5">Artículo</th>
                     <th className="p-3.5">Categoría</th>
-                    <th className="p-3.5">Ubicación</th>
+                    <th className="p-3.5 hidden xl:table-cell">Ubicación</th>
                     <th className="p-3.5 text-right">Costo ($)</th>
                     <th className="p-3.5 text-right">Precio Venta ($)</th>
                     <th className="p-3.5 text-right">Margen</th>
                     <th className="p-3.5 text-right">Existencias</th>
-                    <th className="p-3.5 text-right">Valuación Costo</th>
+                    <th className="p-3.5 text-right hidden xl:table-cell">Valuación Costo</th>
                     <th className="p-3.5">Estado</th>
                     <th className="p-3.5 text-right">Acciones</th>
                   </tr>
@@ -1225,7 +1225,7 @@ export default function InventarioPage() {
                           </div>
                         </td>
                         <td className="p-3.5 text-slate-500 font-semibold">{item.category || 'General'}</td>
-                        <td className="p-3.5 text-slate-500 font-medium">
+                        <td className="p-3.5 text-muted-foreground font-medium hidden xl:table-cell">
                           {item.metadata?.location || '-'}
                         </td>
                         <td className="p-3.5 text-right font-mono font-bold text-slate-500">
@@ -1280,8 +1280,8 @@ export default function InventarioPage() {
                             <span className="text-slate-400">-</span>
                           )}
                         </td>
-                        <td className="p-3.5 text-right font-mono font-bold text-foreground">
-                          {item.type !== 'service' ? `${(cost * stock).toFixed(2)}` : '-'}
+                        <td className="p-3.5 text-right font-mono font-bold text-foreground hidden xl:table-cell">
+                          {item.type !== 'service' ? `$${(cost * stock).toFixed(2)}` : '-'}
                         </td>
                         <td className="p-3.5">
                           <span
@@ -1355,6 +1355,7 @@ export default function InventarioPage() {
 
       {/* Modal de Creación / Edición Odoo */}
       <CatalogModal
+        key={editingItem?.id || (isModalOpen ? `new-${initialModalTab}` : 'closed')}
         isOpen={isModalOpen}
         onClose={() => {
           setIsModalOpen(false);

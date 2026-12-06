@@ -108,6 +108,10 @@
     - `contingency_mode`: Booleano para facturas emitidas bajo contingencia física y transmitidas telemáticamente.
   - `payments`: Detalle multimétodo `{ cash, card, transfer, mobile_pay, credit }`.
   - `exchange_rate`: Tasa BCV aplicada a la transacción.
+  - *Clasificadores internos (`actual_type` y trazabilidad contable):*
+    - `actual_type`: `'journal_entry' | 'whatsapp_log' | 'payroll_slip' | 'petty_cash_expense' | 'inventory_replenishment'` (excluidos automáticamente de CxC/CxP, Aging, Estadísticas y Caja POS).
+    - `is_debt_payment`: Booleano para cobros/abonos de deuda previa (enruta crédito a `1.1.02.01` en lugar de `4.1.01`).
+    - `payment_channel`: Canal de desembolso en Compras AP (`cash_usd`, `bank_transfer`, `zelle`, `binance`), sincronizado con `cash_sessions` y anticipo `1.1.04.05`.
 
 ### 6. `document_lines` (Líneas de Factura / Ticket)
 * **`id`** `UUID PRIMARY KEY DEFAULT gen_random_uuid()`
@@ -116,6 +120,7 @@
 * **`description`** `TEXT NOT NULL`
 * **`quantity`** `INT NOT NULL DEFAULT 1`
 * **`unit_price`** `NUMERIC(15, 4) NOT NULL`
+* **`unit_cost`** `NUMERIC(15, 4) DEFAULT 0.0000` (Costo unitario AVCO congelado al momento de emisión, usado para COGS histórico e informes BI).
 * **`tax_amount`** `NUMERIC(15, 2) NOT NULL DEFAULT 0.00`
 
 ### 7. `journal_entries` & `journal_entry_lines` (Libro Mayor NIIF)

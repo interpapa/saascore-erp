@@ -120,8 +120,8 @@ export default function ProduccionPage() {
       if (ordersRes.success) setProductionOrders(ordersRes.orders);
       if (itemsRes.success) setInventoryItems(itemsRes.items || []);
 
-      if (recipesRes.recipes.length > 0 && !selectedRecipeToProduce) {
-        setSelectedRecipeToProduce(recipesRes.recipes[0]);
+      if (recipesRes.recipes.length > 0) {
+        setSelectedRecipeToProduce(prev => prev || recipesRes.recipes[0]);
       }
     } catch (err) {
       console.error(err);
@@ -129,7 +129,7 @@ export default function ProduccionPage() {
     } finally {
       setLoading(false);
     }
-  }, [currentTenant?.id, actor, selectedRecipeToProduce, showToast]);
+  }, [currentTenant?.id, actor, showToast]);
 
   useEffect(() => {
     loadData();
@@ -268,7 +268,19 @@ export default function ProduccionPage() {
       const updated = [...(prev.ingredients || [])];
       const target = { ...updated[index], [field]: value };
 
-      if (field === 'quantity' || field === 'unit_cost') {
+      if (field === 'raw_material_name') {
+        const matched = inventoryItems.find(
+          it => it.name?.toLowerCase().trim() === String(value || '').toLowerCase().trim()
+        );
+        if (matched) {
+          target.raw_material_id = matched.id;
+          target.sku = matched.sku || target.sku;
+          if (!target.unit_cost || Number(target.unit_cost) === 0.01) {
+            target.unit_cost = Number(matched.cost || 0);
+          }
+          target.total_cost = Math.round(Number(target.quantity || 0) * Number(target.unit_cost || 0) * 1000) / 1000;
+        }
+      } else if (field === 'quantity' || field === 'unit_cost') {
         const qty = field === 'quantity' ? Number(value) : Number(target.quantity);
         const cost = field === 'unit_cost' ? Number(value) : Number(target.unit_cost);
         target.total_cost = Math.round(qty * cost * 1000) / 1000;
@@ -987,11 +999,29 @@ export default function ProduccionPage() {
                   <input
                     type="text"
                     required
+                    list="finished-products-list"
                     placeholder="Nombre del ítem que ingresará al inventario"
                     value={editingRecipe.finished_product_name || ''}
-                    onChange={e => setEditingRecipe({ ...editingRecipe, finished_product_name: e.target.value })}
+                    onChange={e => {
+                      const val = e.target.value;
+                      const matched = inventoryItems.find(
+                        it => it.name?.toLowerCase().trim() === val.toLowerCase().trim()
+                      );
+                      setEditingRecipe({
+                        ...editingRecipe,
+                        finished_product_name: val,
+                        finished_product_id: matched ? matched.id : (editingRecipe.finished_product_id || ''),
+                      });
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium focus:ring-2 focus:ring-amber-500 outline-none"
                   />
+                  <datalist id="finished-products-list">
+                    {inventoryItems
+                      .filter(it => it.type !== 'service')
+                      .map(it => (
+                        <option key={it.id} value={it.name} />
+                      ))}
+                  </datalist>
                 </div>
               </div>
 
@@ -1090,10 +1120,18 @@ export default function ProduccionPage() {
                 </div>
 
                 <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  <datalist id="raw-materials-list">
+                    {inventoryItems
+                      .filter(it => it.type !== 'service')
+                      .map(it => (
+                        <option key={it.id} value={it.name} />
+                      ))}
+                  </datalist>
                   {(editingRecipe.ingredients || []).map((ing, idx) => (
                     <div key={idx} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/60 p-2 rounded-xl text-xs">
                       <input
                         type="text"
+                        list="raw-materials-list"
                         placeholder="Nombre del insumo (ej: Aceite de Coco)"
                         required
                         value={ing.raw_material_name}

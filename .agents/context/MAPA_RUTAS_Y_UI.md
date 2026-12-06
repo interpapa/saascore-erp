@@ -48,7 +48,7 @@ Existen **3 mecanismos reales de navegación** en el sistema:
 | `/inventario` | `src/app/(erp)/inventario/page.tsx` | ~64 KB | Catálogo de productos/servicios, existencias físicas, precios, costos, stock crítico y ajustes de Kardex. |
 | `/compras` | `src/app/(erp)/compras/page.tsx` | ~8.5 KB | Órdenes de compra a proveedores, recepción de mercancía y conciliación 3-Way Match. |
 | `/contabilidad` | `src/app/(erp)/contabilidad/page.tsx` | ~22 KB | Libro mayor NIIF unificado, Balance de Comprobación de 6 Columnas (Saldos Iniciales/Movimiento/Finales + jerarquía 1–4 + $0 toggle), Balance General (`BalanceSheetCard`), Estado de Resultados NIIF (`IncomeStatementCard`), Libro Mayor Analítico por cuenta (`AccountLedgerDrawer`) y controles adaptables por empresa (`TenantAccountingControls` para quitar/poner balances y perfil sectorial). |
-| `/estadisticas` | `src/app/(erp)/estadisticas/page.tsx` | ~101 KB | Gráficos ejecutivos, ventas históricas, top productos, márgenes y métricas de desempeño. |
+| `/estadisticas` | `src/app/(erp)/estadisticas/page.tsx` | SSR + Action `getAnalyticsDashboardAction` | Centro de BI consolidado en servidor (paginado, zona `America/Caracas`, Bimoneda `$ / Bs`, NIIF P&L y exportación CSV móvil/desktop). |
 | `/suscripciones` | `src/app/(erp)/suscripciones/page.tsx` | ~78 KB | Facturación recurrente, mensualidades de membresías, academias o pólizas. |
 
 ### 🩺 Clúster de Salud & Especialidades
@@ -103,4 +103,5 @@ Existen **3 mecanismos reales de navegación** en el sistema:
 | `PrescriptionPrintModal` | `src/components/clinica/PrescriptionPrintModal.tsx` | Récipe médico digital para impresión o envío por WhatsApp con membrete clínico, diagnósticos CIE-10 y prescripciones. |
 | `HeldTicketsModal` | `src/components/caja/HeldTicketsModal.tsx` | Gestión de cuentas y tickets retenidos en espera en Caja POS. |
 | `CatalogModal` | `src/components/catalog/CatalogModal.tsx` | Catálogo emergente para selección rápida de productos y servicios. |
+| `PageHeader` / `StatusBadge` / `Select` | `src/components/ui/` | Componentes de diseño unificado sobre tokens semánticos `@theme` de `globals.css` (`--surface-subtle`, `--success`, `--warning`, `--danger`, `--info`) y áreas táctiles mínimas de `44px` en móvil. |
 

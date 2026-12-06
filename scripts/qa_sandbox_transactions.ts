@@ -26,6 +26,7 @@ import {
   updateAppointmentPaymentStatusAction,
   createAppointmentBlockAction,
 } from '../src/app/actions/appointments';
+import { getAnalyticsDashboardAction } from '../src/app/actions/analytics';
 import { validateUserTenantAccess } from '../src/lib/core/tenantSecurity';
 
 async function main() {
@@ -262,6 +263,32 @@ async function main() {
     assert.ok((ledgerRes.data?.movements.length || 0) >= 2, 'Libro Mayor 1.1.01.01 debe registrar los movimientos del flujo');
     console.log(
       `  ✓ 6-Col TB cuadrado, Balance General isBalanced=true, Libro Mayor (${ledgerRes.data!.movements.length} movs) OK`
+    );
+
+    // 6.5 Analítica BI Server-Side y Pago Mixto con IGTF Proporcional
+    console.log('[6.5/7] Analítica BI Server-Side (getAnalyticsDashboardAction) & Pago Mixto...');
+    const mixedCheckout = await processSecureCheckout(
+      [{ itemId: QA_ITEM_PROD_ID, quantity: 1, type: 'product' }],
+      QA_CLIENT_CONTADO_ID,
+      'mixed',
+      QA_TENANT_ID,
+      actor,
+      'VE',
+      `qa-mixed-${Date.now()}`,
+      true,
+      [
+        { method: 'cash', amount: 10 },
+        { method: 'transfer', amount: 48.29 },
+      ]
+    );
+    assert.equal(mixedCheckout.success, true, `Pago mixto debe procesar: ${(mixedCheckout as any).error || ''}`);
+
+    const analyticsRes = await getAnalyticsDashboardAction(QA_TENANT_ID, 'today', actor);
+    assert.equal(analyticsRes.success, true, `Analytics server action debe responder OK: ${analyticsRes.error || ''}`);
+    assert.equal(analyticsRes.metrics!.validInvoicesCount, 1, 'Solo la venta mixta activa cuenta (las 2 anuladas excluidas)');
+    assert.ok(analyticsRes.metrics!.todayAnnulledCount >= 2, 'Las ventas anuladas deben registrarse aparte en todayAnnulledCount');
+    console.log(
+      `  ✓ Analytics BI OK: validInvoices=${analyticsRes.metrics!.validInvoicesCount}, annulled=${analyticsRes.metrics!.todayAnnulledCount}, NIIF net=${analyticsRes.metrics!.netProfitAccounting}`
     );
 
     // 7. Inmutabilidad absoluta de tenants reales

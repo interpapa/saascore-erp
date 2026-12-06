@@ -43,7 +43,8 @@ function toAsciiBytes(text: string): number[] {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/ñ/g, 'n')
-    .replace(/Ñ/g, 'N');
+    .replace(/Ñ/g, 'N')
+    .replace(/[°º]/g, 'o.');
 
   const bytes: number[] = [];
   for (let i = 0; i < clean.length; i++) {
@@ -112,11 +113,16 @@ export function generateEscPosBuffer(
 
   // 4. Tipo de Documento y Número
   addBytes(CMD.BOLD_ON);
-  addTextLine(`${sale.docLabel.toUpperCase()} N° ${sale.documentNumber}`);
+  addTextLine(`${sale.docLabel.toUpperCase()} No. ${sale.documentNumber}`);
   addBytes(CMD.BOLD_OFF);
+  if (sale.controlNumber) {
+    addTextLine(`Control Fiscal: ${sale.controlNumber}`);
+  }
 
-  const fechaStr = new Date(sale.createdAt).toLocaleDateString('es-VE') + ' ' + 
-                   new Date(sale.createdAt).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+  const fechaStr = sale.issueTimestamp || (
+    new Date(sale.createdAt).toLocaleDateString('es-VE', { timeZone: 'America/Caracas' }) + ' ' + 
+    new Date(sale.createdAt).toLocaleTimeString('es-VE', { timeZone: 'America/Caracas', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  );
   addTextLine(`Fecha: ${fechaStr}`);
   addTextLine(`Atendido por: ${sale.cashier}`);
 
@@ -124,6 +130,7 @@ export function generateEscPosBuffer(
   addTextLine(divider);
   addTextLine(`CLIENTE: ${sale.customerName}`);
   if (sale.customerTaxId) addTextLine(`DOC/RIF: ${sale.customerTaxId}`);
+  if (sale.customerAddress) addTextLine(`DOMICILIO: ${sale.customerAddress}`);
   if (sale.customerPhone) addTextLine(`TEL: ${sale.customerPhone}`);
   addTextLine(divider);
 
@@ -155,7 +162,11 @@ export function generateEscPosBuffer(
   addTextLine(formatTwoColumns('Subtotal:', `$${sale.subtotal.toFixed(2)}`, colWidth));
 
   if (sale.taxAmount > 0) {
-    addTextLine(formatTwoColumns('IVA:', `+$${sale.taxAmount.toFixed(2)}`, colWidth));
+    const label = sale.taxLabel ? `${sale.taxLabel}:` : 'IVA:';
+    addTextLine(formatTwoColumns(label, `+$${sale.taxAmount.toFixed(2)}`, colWidth));
+  }
+  if (sale.igtfAmount && sale.igtfAmount > 0) {
+    addTextLine(formatTwoColumns('IGTF (3%):', `+$${sale.igtfAmount.toFixed(2)}`, colWidth));
   }
 
   addBytes(CMD.DOUBLE_HEIGHT_ON);
@@ -197,9 +208,15 @@ export function generateEscPosBuffer(
     addBytes(CMD.BOLD_OFF);
   }
 
-  // 8. Mensaje de Despedida
+  // 8. Huella Fiscal & Mensaje de Despedida
   addTextLine(divider);
   addBytes(CMD.ALIGN_CENTER);
+  if (sale.digitalHashSha256) {
+    addTextLine(`HASH: ${sale.digitalHashSha256.slice(0, 24)}...`);
+  }
+  if (sale.statutoryNotice) {
+    addTextLine(sale.statutoryNotice.slice(0, colWidth));
+  }
   addTextLine('Gracias por su compra!');
   addTextLine('Conserve este comprobante.');
 

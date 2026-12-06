@@ -23,6 +23,9 @@ export interface BulkImportItem {
   cost?: number;
   stock_quantity?: number;
   type?: 'product' | 'service';
+  min_stock?: number;
+  location?: string;
+  barcode?: string;
 }
 
 export async function bulkImportItemsAction(
@@ -51,6 +54,10 @@ export async function bulkImportItemsAction(
 
     const validatedItems = itemsToImport.map((item) => {
       if (!item.name) throw new Error('El nombre es requerido para todos los ítems.');
+      const metadata: Record<string, any> = {};
+      if (item.min_stock !== undefined) metadata.min_stock = Number(item.min_stock);
+      if (item.location) metadata.location = item.location;
+      if (item.barcode) metadata.barcode = item.barcode;
       return {
         tenant_id: tenantId,
         name: item.name,
@@ -61,6 +68,7 @@ export async function bulkImportItemsAction(
         stock: item.type !== 'service' ? (Number(item.stock_quantity) || 0) : null,
         type: item.type || 'product',
         is_active: true,
+        metadata,
       };
     });
 

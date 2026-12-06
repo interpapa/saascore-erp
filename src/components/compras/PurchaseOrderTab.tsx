@@ -24,9 +24,11 @@ import {
   Layers,
   ChevronRight,
   Info,
-  MessageCircle
+  MessageCircle,
+  Search
 } from 'lucide-react';
 import { logExternalWhatsAppMessageAction } from '@/app/actions/whatsapp';
+import { StatusBadge } from '@/components/ui/StatusBadge';
 
 interface PurchaseOrderTabProps {
   purchaseOrders: any[];
@@ -90,14 +92,47 @@ export function PurchaseOrderTab({
   // Automatizaciones inmediatas en emisión
   const [autoReceiveStock, setAutoReceiveStock] = useState(false);
   const [autoMarkPaid, setAutoMarkPaid] = useState(false);
+  const [paymentChannel, setPaymentChannel] = useState<'cash_usd' | 'bank_transfer' | 'zelle' | 'binance'>('cash_usd');
+  const [poSearch, setPoSearch] = useState('');
+  const [poStatusFilter, setPoStatusFilter] = useState<'all' | 'in_transit' | 'unpaid' | 'completed' | 'annulled'>('all');
 
   // Helper para evaluar el estado dual de entrega y pago
   const getPoStatusFlags = (po: any) => {
     const isReceived = po?.status === 'received' || po?.status === 'completed' || po?.metadata?.delivery_status === 'received';
     const isPaid = po?.status === 'paid' || po?.status === 'completed' || po?.metadata?.payment_status === 'paid';
-    const isAnnulled = po?.status === 'annulled';
+    const isAnnulled = po?.status === 'annulled' || po?.status === 'voided';
     return { isReceived, isPaid, isAnnulled };
   };
+
+  const renderPoStatusBadge = (po: any) => {
+    const { isReceived, isPaid, isAnnulled } = getPoStatusFlags(po);
+    if (isAnnulled) return <StatusBadge tone="danger">Anulada</StatusBadge>;
+    if (isReceived && isPaid) {
+      return (
+        <StatusBadge tone="success" icon={<CheckCircle2 size={11} />}>
+          Completada (Recibida y Pagada)
+        </StatusBadge>
+      );
+    }
+    if (isReceived && !isPaid) return <StatusBadge tone="warning">Recibida · Por Pagar</StatusBadge>;
+    if (!isReceived && isPaid) return <StatusBadge tone="primary">Pagada · En Tránsito</StatusBadge>;
+    return <StatusBadge tone="neutral">En Tránsito · Por Pagar</StatusBadge>;
+  };
+
+  const filteredPOs = purchaseOrders.filter((po) => {
+    const { isReceived, isPaid, isAnnulled } = getPoStatusFlags(po);
+    if (poStatusFilter === 'annulled' && !isAnnulled) return false;
+    if (poStatusFilter === 'completed' && (!isReceived || !isPaid || isAnnulled)) return false;
+    if (poStatusFilter === 'in_transit' && (isReceived || isAnnulled)) return false;
+    if (poStatusFilter === 'unpaid' && (isPaid || isAnnulled)) return false;
+    const q = poSearch.toLowerCase().trim();
+    if (!q) return true;
+    const supplier = (po.entity?.name || po.metadata?.supplier_name || '').toLowerCase();
+    return (
+      String(po.document_number || '').toLowerCase().includes(q) ||
+      supplier.includes(q)
+    );
+  });
 
   const handleCloseModal = () => {
     setIsModalOpen(false);
@@ -246,6 +281,7 @@ export function PurchaseOrderTab({
           metadata: {
             supplier_name: supplierName,
             is_manual_supplier: supplierMode === 'manual',
+            payment_channel: autoMarkPaid ? paymentChannel : undefined,
           },
           lines: activeLines.map(l => ({
             item_id: l.item_id,
@@ -440,44 +476,93 @@ export function PurchaseOrderTab({
   return (
     <div className="space-y-6">
       {/* Sub-header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
             <ShoppingCart size={20} className="text-orange-500" />
-            Órdenes de Compra (PO)
+            Órdenes de Compra ({filteredPOs.length})
           </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
+          <p className="text-xs text-muted-foreground font-medium mt-0.5">
             Registro de compromisos de compra, recepción de existencias y egresos operativos
           </p>
         </div>
 
         <button
           onClick={() => setIsModalOpen(true)}
-          className="bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 btn-haptic shadow-xs cursor-pointer"
+          className="btn-base btn-primary text-xs font-bold flex items-center gap-2 cursor-pointer"
         >
           <Plus size={16} />
           Nueva Orden de Compra
         </button>
       </div>
 
+      {/* Filtros y búsqueda de Órdenes */}
+      {purchaseOrders.length > 0 && (
+        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <div className="relative flex-1 max-w-md">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={poSearch}
+              onChange={(e) => setPoSearch(e.target.value)}
+              placeholder="Buscar por N° orden o proveedor..."
+              className="w-full min-h-[42px] bg-card border border-border rounded-xl pl-10 pr-4 py-2 text-xs font-medium text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
+            {[
+              { id: 'all', label: 'Todas' },
+              { id: 'in_transit', label: 'En Tránsito' },
+              { id: 'unpaid', label: 'Por Pagar' },
+              { id: 'completed', label: 'Completadas' },
+              { id: 'annulled', label: 'Anuladas' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setPoStatusFilter(f.id as any)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-all ${
+                  poStatusFilter === f.id
+                    ? 'bg-primary text-primary-foreground border-primary shadow-2xs'
+                    : 'bg-card text-muted-foreground border-border hover:text-foreground'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Grid / Feed de Órdenes Interactivo */}
-      {purchaseOrders.length === 0 ? (
-        <div className="text-center py-16 bg-card border border-dashed border-border rounded-3xl space-y-3">
-          <ShoppingCart size={36} className="mx-auto text-slate-400 opacity-50" />
-          <p className="text-sm font-bold text-foreground">No hay órdenes de compra registradas</p>
-          <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Emite órdenes a tus proveedores o registra compras de insumos para reabastecer inventario o registrar gastos.
+      {filteredPOs.length === 0 ? (
+        <div className="text-center py-14 bg-card border border-dashed border-border rounded-3xl space-y-3 px-4">
+          <ShoppingCart size={36} className="mx-auto text-muted-foreground opacity-50" />
+          <p className="text-sm font-bold text-foreground">
+            {poSearch || poStatusFilter !== 'all' ? 'Sin órdenes para ese filtro' : 'No hay órdenes de compra registradas'}
+          </p>
+          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+            {poSearch || poStatusFilter !== 'all'
+              ? 'Prueba ajustando el término de búsqueda o selecciona Todas.'
+              : 'Emite órdenes a tus proveedores o registra compras de insumos para reabastecer inventario o registrar gastos.'}
           </p>
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={() => {
+              if (poSearch || poStatusFilter !== 'all') {
+                setPoSearch('');
+                setPoStatusFilter('all');
+              } else {
+                setIsModalOpen(true);
+              }
+            }}
             className="btn-base btn-secondary btn-sm inline-flex items-center gap-2 mt-2"
           >
-            <Plus size={14} /> Registrar Primera Compra
+            {poSearch || poStatusFilter !== 'all' ? 'Limpiar Filtros' : <><Plus size={14} /> Registrar Primera Compra</>}
           </button>
         </div>
       ) : (
         <div className="space-y-3">
-          {purchaseOrders.map((po) => {
+          {filteredPOs.map((po) => {
             const supplierDisplayName = po.entity?.name || po.metadata?.supplier_name || 'Proveedor General';
             const linesCount = Array.isArray(po.lines) ? po.lines.length : 0;
             const { isReceived, isPaid, isAnnulled } = getPoStatusFlags(po);
@@ -508,38 +593,13 @@ export function PurchaseOrderTab({
                       <span className="font-mono font-bold text-foreground text-sm tracking-tight">{po.document_number}</span>
                       
                       {/* Estado Dual Coherente */}
-                      {isAnnulled ? (
-                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20">
-                          Anulada
-                        </span>
-                      ) : isReceived && isPaid ? (
-                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 flex items-center gap-1">
-                          <CheckCircle2 size={11} /> Completada (Recibida y Pagada)
-                        </span>
-                      ) : (
-                        <>
-                          <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                            isReceived
-                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
-                          }`}>
-                            {isReceived ? '✓ Recibida' : 'En Tránsito'}
-                          </span>
-                          <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                            isPaid
-                              ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
-                              : 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20'
-                          }`}>
-                            {isPaid ? '✓ Pagada' : 'Por Pagar'}
-                          </span>
-                        </>
-                      )}
+                      {renderPoStatusBadge(po)}
 
                       {/* Badge 3-Way Match */}
                       {po.metadata?.three_way_match && (
-                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1">
-                          <ShieldCheck size={11} /> 3-Way Conciliado
-                        </span>
+                        <StatusBadge tone="success" icon={<ShieldCheck size={11} />}>
+                          3-Way Conciliado
+                        </StatusBadge>
                       )}
                     </div>
 
@@ -858,6 +918,23 @@ export function PurchaseOrderTab({
                     <strong>Compra al contado:</strong> Marcar como pagada de inmediato.
                   </span>
                 </label>
+                {autoMarkPaid && (
+                  <div className="pt-2 pl-6">
+                    <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block mb-1">
+                      Canal de Desembolso
+                    </label>
+                    <select
+                      value={paymentChannel}
+                      onChange={(e) => setPaymentChannel(e.target.value as any)}
+                      className="w-full sm:w-64 min-h-[38px] bg-background border border-border rounded-xl px-3 py-1.5 text-xs font-semibold text-foreground"
+                    >
+                      <option value="cash_usd">Caja / Gaveta Efectivo ($)</option>
+                      <option value="bank_transfer">Banco / Transferencia</option>
+                      <option value="zelle">Zelle ($)</option>
+                      <option value="binance">Binance Pay (USDT)</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
@@ -916,32 +993,7 @@ export function PurchaseOrderTab({
               <div>
                 <span className="text-slate-400 block text-[10px] font-bold uppercase tracking-wider">Estado</span>
                 <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                  {getPoStatusFlags(selectedPoForView).isAnnulled ? (
-                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20">
-                      Anulada
-                    </span>
-                  ) : getPoStatusFlags(selectedPoForView).isReceived && getPoStatusFlags(selectedPoForView).isPaid ? (
-                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 flex items-center gap-1">
-                      <CheckCircle2 size={11} /> Completada (Recibida y Pagada)
-                    </span>
-                  ) : (
-                    <>
-                      <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                        getPoStatusFlags(selectedPoForView).isReceived
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                          : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
-                      }`}>
-                        {getPoStatusFlags(selectedPoForView).isReceived ? '✓ Recibida en Almacén' : 'En Tránsito'}
-                      </span>
-                      <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                        getPoStatusFlags(selectedPoForView).isPaid
-                          ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
-                          : 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20'
-                      }`}>
-                        {getPoStatusFlags(selectedPoForView).isPaid ? '✓ Pagada' : 'Por Pagar'}
-                      </span>
-                    </>
-                  )}
+                  {renderPoStatusBadge(selectedPoForView)}
                 </div>
               </div>
 

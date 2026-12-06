@@ -10,6 +10,8 @@ import {
 } from '../lib/core/accounting/chartOfAccounts';
 import { createKernelJournalEntry } from '../lib/core/kernel/ledgerKernel';
 import { buildInvoiceJournalLines } from '../lib/core/accountingEngine';
+import { calculateTaxes, buildTenantTaxConfig } from '../lib/core/taxEngine';
+import { calculateAVCO } from '../lib/core/inventory/avcoEngine';
 import { processFXRevaluation } from '../lib/core/accounting/fxRevaluationEngine';
 import {
   getAccountingWorkspaceAction,
@@ -119,6 +121,40 @@ export async function runIntegracionContabilidadRealTests() {
   assert.equal(invoiceLines.find((l) => l.account_code === '5.1.01')?.debit, 45, 'COGS NIC 2 debe debitar 2 * $22.50 = $45.00 en 5.1.01');
   assert.equal(invoiceLines.find((l) => l.account_code === '1.1.03.01')?.credit, 45, 'Inventario 1.1.03.01 debe disminuir en $45.00');
   console.log('  ✓ IGTF 2.1.02.03, Inventario 1.1.03.01 y COGS 5.1.01 verificados con Decimal.js');
+
+  // 20.4b IGTF 3% proporcional en Pago Mixto y valoración AVCO
+  console.log('20.4b IGTF 3% proporcional en pago mixto y Motor AVCO');
+  const taxCfg = buildTenantTaxConfig(
+    { fiscal_settings: { taxes_enabled: true, tax_rate: 16, enable_igtf: true, igtf_rate: 3 } },
+    'VE'
+  );
+  // Subtotal $100 -> IVA $16 -> Total con IVA = $116.
+  // Caso A: Entrega $51.50 en divisas (cubre $50 de factura + $1.50 IGTF) + $66 Transf => IGTF = $1.50
+  const mixedTax = calculateTaxes(100, taxCfg, 'mixed', [
+    { method: 'cash', amount: 51.5 },
+    { method: 'transfer', amount: 66 },
+  ]);
+  const mixedIgtf = mixedTax.details.surcharges.reduce((s, x) => s + x.amount, 0);
+  assert.equal(mixedIgtf, 1.5, 'IGTF proporcional debe ser exactamente $1.50 sobre $50 base ($51.50 entregado)');
+  assert.equal(mixedTax.total, 117.5, 'Total mixto con IVA + IGTF proporcional debe ser $117.50');
+
+  // Caso B: Paga únicamente $50 exactos en billete USD (IGTF incluido) -> $50 / 1.03 * 0.03 = $1.46 (anti-bucle)
+  const mixedInclusiveTax = calculateTaxes(100, taxCfg, 'mixed', [
+    { method: 'cash', amount: 50 },
+    { method: 'transfer', amount: 67.46 },
+  ]);
+  const inclusiveIgtf = mixedInclusiveTax.details.surcharges.reduce((s, x) => s + x.amount, 0);
+  assert.equal(inclusiveIgtf, 1.46, 'IGTF sobre $50 entregados todo-incluido debe desagregar a $1.46');
+
+  const avcoRes = calculateAVCO({
+    currentStock: 10,
+    currentCost: 10,
+    newPurchasedQuantity: 10,
+    newPurchasedUnitCost: 20,
+  });
+  assert.equal(avcoRes.newStock, 20);
+  assert.equal(avcoRes.newAverageCost, 15, 'AVCO ponderado de (10*10 + 10*20)/20 debe ser $15.00');
+  console.log('  ✓ IGTF proporcional ($1.50) y AVCO ($15.00) verificados al centavo');
 
   // 20.5 Revaluación NIC 21 (validación sin escritura de tasa inválida)
   console.log('20.5 Motor NIC 21 Diferencial Cambiario VES/USD');

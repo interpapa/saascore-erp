@@ -49,6 +49,9 @@ const CRITICAL_AUDIT_ACTIONS = [
   'item.created',
   'item.updated',
   'item.deleted',
+  'purchase_order.created',
+  'purchase_order.received',
+  'purchase_order.paid',
   'cash_session.opened',
   'cash_session.closed',
 ];

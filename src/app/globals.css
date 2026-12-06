@@ -9,8 +9,19 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-border: var(--border);
+  --color-muted: var(--surface-subtle);
+  --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
+  --color-primary-50: var(--primary-50);
   --color-primary-foreground: var(--primary-foreground);
+  --color-success: var(--success);
+  --color-success-50: var(--success-50);
+  --color-warning: var(--warning);
+  --color-warning-50: var(--warning-50);
+  --color-danger: var(--danger);
+  --color-danger-50: var(--danger-50);
+  --color-info: var(--info);
+  --color-info-50: var(--info-50);
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -28,7 +39,8 @@
   --card-foreground: #0F172A;
   --border: #E2E8F0;
   --border-subtle: #F1F5F9;
-  --muted: #94A3B8;
+  --surface-subtle: #F1F5F9;
+  --muted: #F1F5F9;
   --muted-foreground: #64748B;
 
   /* Azul Corporativo (Primary) */
@@ -84,7 +96,8 @@
   --card-foreground: #F1F5F9;
   --border: #1F2D45;
   --border-subtle: #162035;
-  --muted: #475569;
+  --surface-subtle: #1E293B;
+  --muted: #1E293B;
   --muted-foreground: #94A3B8;
 
   /* Azul Corporativo — más brillante en dark para contraste */
@@ -247,8 +260,15 @@ body {
 }
 
 /* Tamaños */
-.btn-sm { min-height: 32px; padding: 0 12px; font-size: 12px; border-radius: 8px; }
+.btn-sm { min-height: 36px; padding: 0 12px; font-size: 12px; border-radius: 10px; }
 .btn-lg { min-height: 48px; padding: 0 24px; font-size: 15px; border-radius: 14px; }
+
+@media (max-width: 767px) {
+  .btn-secondary,
+  .btn-ghost {
+    min-height: 44px;
+  }
+}
 
 /* ============================================================
    BADGES / ESTADOS SEMÁNTICOS

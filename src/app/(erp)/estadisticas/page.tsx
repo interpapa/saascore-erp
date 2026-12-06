@@ -31,16 +31,10 @@ import {
 import { useRouter } from 'next/navigation';
 import { useTenantResolver } from '@/hooks/useTenantResolver';
 import { useActionActor } from '@/hooks/useActionActor';
-import { getItemsAction } from '@/app/actions/items';
-import { getEntitiesAction } from '@/app/actions/entities';
-import { getDocumentsAction } from '@/app/actions/documents';
-import { getIncomeStatementAction } from '@/app/actions/accounting';
-import { getAppointmentsAction } from '@/app/actions/appointments';
-import { getCashSessionStatusAction, CashSession } from '@/app/actions/cashRegister';
-import { getAttendanceLogsAction } from '@/app/actions/attendance';
+import { getAnalyticsDashboardAction, AnalyticsDashboardMetrics } from '@/app/actions/analytics';
+import { CashSession } from '@/app/actions/cashRegister';
 import { exportToCSV, CSVColumn } from '@/lib/core/exportToCSV';
 import { SkeletonCard, SkeletonCardGrid } from '@/components/ui/SkeletonCard';
-import { Appointment } from '@/types/calendario';
 import { isModuleActive } from '@/lib/core/kernel/moduleRegistry';
 
 /* ─────────────────────────────────────────────
@@ -62,118 +56,66 @@ interface KPICardProps {
   linkLabel?: string;
 }
 
-interface AlertRow {
-  id: string;
-  name: string;
-  stock: number;
-  minStock: number;
-  category: string;
-}
-
-interface PaymentMethodStat {
-  method: string;
-  amount: number;
-  count: number;
-  percentage: number;
-  color: string;
-}
-
-interface SalesBucket {
-  label: string;
-  amount: number;
-  count: number;
-}
-
-interface TopProductStat {
-  name: string;
-  units: number;
-  revenue: number;
-  share: number;
-}
-
-interface TopClientStat {
-  id?: string;
-  name: string;
-  purchases: number;
-  totalSpent: number;
-}
-
-interface CategoryStat {
-  name: string;
-  count: number;
-  totalCost: number;
-  totalSale: number;
-}
-
-interface DayOfWeekStat {
-  dayIndex: number;
-  dayName: string;
-  amount: number;
-  count: number;
-  percentage: number;
-}
-
-interface PeakHourStat {
-  hour: number;
-  label: string;
-  amount: number;
-  count: number;
-}
-
-interface TopProfitableProductStat {
-  name: string;
-  units: number;
-  revenue: number;
-  cost: number;
-  profit: number;
-  marginPct: number;
-}
-
-/* ─────────────────────────────────────────────
-   Helper: Filtrado por Período
-───────────────────────────────────────────── */
-function isDateInPeriod(
-  dateStr: string | null | undefined,
-  period: PeriodType,
-  customStart?: string,
-  customEnd?: string
-): boolean {
-  if (!dateStr) return false;
-  if (period === 'all') return true;
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return false;
-  const now = new Date();
-
-  if (period === 'today') {
-    return (
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate()
-    );
-  }
-  if (period === 'week') {
-    const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return d >= oneWeekAgo && d <= now;
-  }
-  if (period === 'month') {
-    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-  }
-  if (period === 'year') {
-    return d.getFullYear() === now.getFullYear();
-  }
-  if (period === 'custom') {
-    if (!customStart || !customEnd) return true;
-    const toYMD = (date: Date) => {
-      const y = date.getFullYear();
-      const m = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
-    };
-    const itemYMD = toYMD(d);
-    return itemYMD >= customStart && itemYMD <= customEnd;
-  }
-  return true;
-}
+const EMPTY_ANALYTICS_METRICS: AnalyticsDashboardMetrics = {
+  todayRevenue: 0,
+  todaySalesCount: 0,
+  todayAnnulledRevenue: 0,
+  todayAnnulledCount: 0,
+  todaySpent: 0,
+  todayPurchasesCount: 0,
+  periodSpent: 0,
+  periodPurchasesCount: 0,
+  periodInvoicesCount: 0,
+  validInvoicesCount: 0,
+  annulledRevenue: 0,
+  annulledCount: 0,
+  totalRevenue: 0,
+  pendingRevenue: 0,
+  pendingInvoicesCount: 0,
+  averageTicket: 0,
+  dailySalesAverage: 0,
+  activeDaysCount: 1,
+  peakDay: null,
+  peakHour: null,
+  dayOfWeekStats: [],
+  realCOGS: 0,
+  realGrossProfit: 0,
+  realGrossMarginPct: 0,
+  topProducts: [],
+  topProfitableProducts: [],
+  topClients: [],
+  paymentMethods: [],
+  productsCount: 0,
+  totalInventoryCost: 0,
+  totalInventorySale: 0,
+  potentialGrossProfit: 0,
+  potentialGrossMarginPct: 0,
+  unassignedCostCount: 0,
+  lowStockAlerts: [],
+  categoryStats: [],
+  clientsCount: 0,
+  activeClientsCount: 0,
+  totalCxC: 0,
+  totalCxP: 0,
+  cxcPercentage: 0,
+  cxpPercentage: 0,
+  openPOsCount: 0,
+  employeesCount: 0,
+  totalAppointments: 0,
+  completedAppointments: 0,
+  cancelledAppointments: 0,
+  attendanceRate: null,
+  periodAttendanceCount: 0,
+  buckets: [],
+  recentInvoices: [],
+  niifRevenue: 0,
+  niifCogs: 0,
+  niifOperatingExpenses: 0,
+  netProfitAccounting: 0,
+  niifCxc: 0,
+  niifCxp: 0,
+  exchangeRate: 0,
+};
 
 /* ─────────────────────────────────────────────
    Formato de Moneda y Números
@@ -276,19 +218,14 @@ export default function EstadisticasPage() {
     return new Date().toISOString().split('T')[0];
   });
   const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const [displayCurrency, setDisplayCurrency] = useState<'USD' | 'VES'>('USD');
   const [isLoading, setIsLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  // Raw Database Records
-  const [rawItems, setRawItems] = useState<any[]>([]);
-  const [rawClients, setRawClients] = useState<any[]>([]);
-  const [rawInvoices, setRawInvoices] = useState<any[]>([]);
-  const [rawPOs, setRawPOs] = useState<any[]>([]);
-  const [rawEmployees, setRawEmployees] = useState<any[]>([]);
-  const [rawAppointments, setRawAppointments] = useState<Appointment[]>([]);
-  const [rawAttendanceLogs, setRawAttendanceLogs] = useState<any[]>([]);
+  // Server-Aggregated Analytics State (Paginado, Zona Caracas & NIIF alineado)
+  const [serverMetrics, setServerMetrics] = useState<AnalyticsDashboardMetrics | null>(null);
   const [cashSession, setCashSession] = useState<CashSession | null>(null);
-  const [accountingIncome, setAccountingIncome] = useState<any>(null);
+  const metrics = serverMetrics ?? EMPTY_ANALYTICS_METRICS;
 
   // Detección de Módulos Habilitados (Arquitectura Desacoplada y Adaptativa)
   const tenantModules = (currentTenant?.active_modules && currentTenant.active_modules.length > 0)
@@ -312,593 +249,34 @@ export default function EstadisticasPage() {
   }, [hasInventario, activeTab]);
 
   /* ─────────────────────────────────────────────
-     Carga de Datos Concurrente y 100% Real (Adaptativa)
+     Carga de Datos Server-Side Consolidada (Zero-Truncate)
   ───────────────────────────────────────────── */
   const load = useCallback(async () => {
     try {
       setIsLoading(true);
       if (!currentTenant?.id || !actor) return;
-      const tenantId = currentTenant.id;
-
-      const [
-        itemsRes,
-        clientsRes,
-        invoicesRes,
-        posRes,
-        employeesRes,
-        appointmentsRes,
-        cashRes,
-        attendanceRes,
-        incomeRes,
-      ] = await Promise.allSettled([
-        hasInventario ? getItemsAction(tenantId, undefined, 500, actor) : Promise.resolve({ success: true, items: [] }),
-        hasCRM ? getEntitiesAction(tenantId, 'customer', 500, actor) : Promise.resolve({ success: true, entities: [] }),
-        getDocumentsAction(tenantId, 'invoice', 500, actor),
-        hasCompras ? getDocumentsAction(tenantId, 'purchase_order', 500, actor) : Promise.resolve({ success: true, documents: [] }),
-        hasEquipo ? getEntitiesAction(tenantId, 'employee', 100, actor) : Promise.resolve({ success: true, entities: [] }),
-        hasCalendario ? getAppointmentsAction(tenantId, undefined, actor) : Promise.resolve({ success: true, appointments: [] }),
-        hasCaja ? getCashSessionStatusAction(tenantId, actor) : Promise.resolve({ success: true, session: null }),
-        hasEquipo ? getAttendanceLogsAction(tenantId, actor) : Promise.resolve({ success: true, logs: [] }),
-        getIncomeStatementAction(tenantId, { preset: 'all' } as any, actor),
-      ]);
-
-      if (itemsRes.status === 'fulfilled' && itemsRes.value.success) {
-        setRawItems(itemsRes.value.items || []);
+      const res = await getAnalyticsDashboardAction(
+        currentTenant.id,
+        period,
+        actor,
+        customStartDate,
+        customEndDate
+      );
+      if (res.success && res.metrics) {
+        setServerMetrics(res.metrics);
+        setCashSession(res.cashSession ?? null);
       }
-      if (clientsRes.status === 'fulfilled' && clientsRes.value.success) {
-        setRawClients(clientsRes.value.entities || []);
-      }
-      if (invoicesRes.status === 'fulfilled' && invoicesRes.value.success) {
-        setRawInvoices(invoicesRes.value.documents || []);
-      }
-      if (posRes.status === 'fulfilled' && posRes.value.success) {
-        setRawPOs(posRes.value.documents || []);
-      }
-      if (employeesRes.status === 'fulfilled' && employeesRes.value.success) {
-        setRawEmployees(employeesRes.value.entities || []);
-      }
-      if (appointmentsRes.status === 'fulfilled' && appointmentsRes.value.success) {
-        setRawAppointments(appointmentsRes.value.appointments || []);
-      }
-      if (cashRes.status === 'fulfilled' && cashRes.value.success) {
-        setCashSession(cashRes.value.session ?? null);
-      }
-      if (attendanceRes.status === 'fulfilled' && attendanceRes.value.success) {
-        setRawAttendanceLogs(attendanceRes.value.logs || []);
-      }
-      if (incomeRes.status === 'fulfilled' && (incomeRes.value as any).success) {
-        setAccountingIncome((incomeRes.value as any).data);
-      }
-
       setLastUpdated(new Date());
     } catch (err) {
       console.error('[Estadísticas] Error cargando métricas:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [currentTenant?.id, actor, hasInventario, hasCRM, hasCompras, hasEquipo, hasCalendario, hasCaja]);
+  }, [currentTenant?.id, actor, period, customStartDate, customEndDate]);
 
   useEffect(() => {
     load();
-    const handleFocus = () => load();
-    window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
   }, [load]);
-
-  /* ─────────────────────────────────────────────
-     Cálculos Fácticos y Análisis de Negocio (Zero-Fake)
-  ───────────────────────────────────────────── */
-  const metrics = useMemo(() => {
-    // Filtro defensivo: descartar asientos o documentos internos que no sean ventas reales
-    const isRealSalesDoc = (inv: any) => {
-      if (!inv) return false;
-      if (inv.document_number?.startsWith('JE-')) return false;
-      if (inv.metadata?.actual_type === 'journal_entry') return false;
-      if (inv.type === 'journal_entry') return false;
-      return true;
-    };
-
-    // 0. Métricas de HOY (Facturación de Hoy vs Compras/Gastos de Hoy)
-    const todayInvoices = rawInvoices.filter((inv) =>
-      isRealSalesDoc(inv) && isDateInPeriod(inv.issue_date || inv.created_at, 'today')
-    );
-    const validTodayInvoices = todayInvoices.filter(
-      (inv) => inv.status === 'invoiced' || inv.status === 'paid'
-    );
-    const annulledTodayInvoices = todayInvoices.filter(
-      (inv) => inv.status === 'annulled' || inv.status === 'voided'
-    );
-    const todayRevenue = validTodayInvoices.reduce((sum, inv) => {
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-    const todaySalesCount = validTodayInvoices.length;
-    const todayAnnulledCount = annulledTodayInvoices.length;
-    const todayAnnulledRevenue = annulledTodayInvoices.reduce((sum, inv) => {
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-
-    const todayPOs = rawPOs.filter((po) =>
-      isDateInPeriod(po.issue_date || po.created_at, 'today') && po.status !== 'annulled'
-    );
-    const todaySpent = todayPOs.reduce((sum, po) => {
-      const linesTotal = (po.lines || []).reduce(
-        (acc: number, l: any) => acc + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0),
-        0
-      );
-      const amt = linesTotal > 0 ? linesTotal : Number(po.total_amount || 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-    const todayPurchasesCount = todayPOs.length;
-
-    // Compras del período seleccionado
-    const periodPOs = rawPOs.filter((po) =>
-      isDateInPeriod(po.issue_date || po.created_at, period, customStartDate, customEndDate) && po.status !== 'annulled'
-    );
-    const periodSpent = periodPOs.reduce((sum, po) => {
-      const linesTotal = (po.lines || []).reduce(
-        (acc: number, l: any) => acc + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0),
-        0
-      );
-      const amt = linesTotal > 0 ? linesTotal : Number(po.total_amount || 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-    const periodPurchasesCount = periodPOs.length;
-
-    // 1. Facturas y Ventas del período seleccionado
-    const periodInvoices = rawInvoices.filter((inv) =>
-      isRealSalesDoc(inv) && isDateInPeriod(inv.issue_date || inv.created_at, period, customStartDate, customEndDate)
-    );
-    const validInvoices = periodInvoices.filter(
-      (inv) => inv.status === 'invoiced' || inv.status === 'paid'
-    );
-    const annulledInvoices = periodInvoices.filter(
-      (inv) => inv.status === 'annulled' || inv.status === 'voided'
-    );
-    const pendingInvoices = periodInvoices.filter(
-      (inv) => inv.status === 'in_progress' || inv.status === 'draft'
-    );
-
-    const totalRevenue = validInvoices.reduce((sum, inv) => {
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-
-    const annulledRevenue = annulledInvoices.reduce((sum, inv) => {
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-    const annulledCount = annulledInvoices.length;
-
-    const pendingRevenue = pendingInvoices.reduce((sum, inv) => {
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-      return sum + (isNaN(amt) ? 0 : amt);
-    }, 0);
-
-    const averageTicket = validInvoices.length > 0 ? totalRevenue / validInvoices.length : 0;
-
-    // 1.1 Promedio de Ventas Diarias & Días con Actividad Comercial
-    const uniqueDaysSet = new Set<string>();
-    validInvoices.forEach((inv) => {
-      const dStr = (inv.issue_date || inv.created_at || '').slice(0, 10);
-      if (dStr) uniqueDaysSet.add(dStr);
-    });
-    const activeDaysCount = Math.max(1, uniqueDaysSet.size);
-    const dailySalesAverage = totalRevenue / activeDaysCount;
-
-    // 1.2 Día Pico de la Semana & Hora Pico de Facturación
-    const DAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-    const dayMap: Record<number, { amount: number; count: number }> = {
-      0: { amount: 0, count: 0 },
-      1: { amount: 0, count: 0 },
-      2: { amount: 0, count: 0 },
-      3: { amount: 0, count: 0 },
-      4: { amount: 0, count: 0 },
-      5: { amount: 0, count: 0 },
-      6: { amount: 0, count: 0 },
-    };
-    const hourMap: Record<number, { amount: number; count: number }> = {};
-
-    validInvoices.forEach((inv) => {
-      const d = new Date(inv.issue_date || inv.created_at);
-      if (!isNaN(d.getTime())) {
-        const dayIdx = d.getDay();
-        const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-        dayMap[dayIdx].amount += amt;
-        dayMap[dayIdx].count += 1;
-
-        const hr = d.getHours();
-        if (!hourMap[hr]) hourMap[hr] = { amount: 0, count: 0 };
-        hourMap[hr].amount += amt;
-        hourMap[hr].count += 1;
-      }
-    });
-
-    const dayOfWeekStats: DayOfWeekStat[] = [1, 2, 3, 4, 5, 6, 0].map((idx) => {
-      const d = dayMap[idx];
-      return {
-        dayIndex: idx,
-        dayName: DAY_NAMES[idx],
-        amount: d.amount,
-        count: d.count,
-        percentage: totalRevenue > 0 ? Math.round((d.amount / totalRevenue) * 100) : 0,
-      };
-    });
-
-    const peakDay = [...dayOfWeekStats].sort((a, b) => b.amount - a.amount)[0] || null;
-
-    const hourlyStats: PeakHourStat[] = Object.entries(hourMap).map(([hrStr, data]) => {
-      const hr = Number(hrStr);
-      const periodStr = hr >= 12 ? 'PM' : 'AM';
-      const displayHr = hr % 12 === 0 ? 12 : hr % 12;
-      return {
-        hour: hr,
-        label: `${displayHr}:00 ${periodStr}`,
-        amount: data.amount,
-        count: data.count,
-      };
-    });
-
-    const peakHour = [...hourlyStats].sort((a, b) => b.amount - a.amount)[0] || null;
-
-    // 2. Ranking Real de Top 5 Productos y Rentabilidad Neta Aportada
-    let realCOGS = 0;
-    const productSalesMap: Record<string, { name: string; units: number; revenue: number }> = {};
-    const profitabilityMap: Record<string, { name: string; units: number; revenue: number; cost: number; profit: number }> = {};
-
-    validInvoices.forEach((inv) => {
-      const lines = inv.metadata?.cart_lines || inv.lines || [];
-      if (Array.isArray(lines)) {
-        lines.forEach((line: any) => {
-          const name = line.description || line.name || 'Ítem Facturado';
-          const qty = Number(line.quantity || 1);
-          const rev = Number(
-            line.total !== undefined ? line.total : qty * Number(line.unit_price || 0)
-          );
-          const matchedItem = rawItems.find(
-            (i) => i.id === (line.item_id || line.itemId) || i.name.toLowerCase().trim() === name.toLowerCase().trim()
-          );
-          const unitCost = Number(matchedItem?.cost ?? matchedItem?.acquisition_cost ?? 0);
-          const lineCost = unitCost * qty;
-          realCOGS += lineCost;
-
-          if (!productSalesMap[name]) {
-            productSalesMap[name] = { name, units: 0, revenue: 0 };
-          }
-          productSalesMap[name].units += qty;
-          productSalesMap[name].revenue += rev;
-
-          if (!profitabilityMap[name]) {
-            profitabilityMap[name] = { name, units: 0, revenue: 0, cost: 0, profit: 0 };
-          }
-          profitabilityMap[name].units += qty;
-          profitabilityMap[name].revenue += rev;
-          profitabilityMap[name].cost += lineCost;
-          profitabilityMap[name].profit += (rev - lineCost);
-        });
-      }
-    });
-
-    const realGrossProfit = totalRevenue - realCOGS;
-    const realGrossMarginPct = totalRevenue > 0 ? (realGrossProfit / totalRevenue) * 100 : 0;
-
-    const topProducts: TopProductStat[] = Object.values(productSalesMap)
-      .sort((a, b) => b.revenue - a.revenue)
-      .slice(0, 5)
-      .map((p) => ({
-        ...p,
-        share: totalRevenue > 0 ? Math.round((p.revenue / totalRevenue) * 100) : 0,
-      }));
-
-    const topProfitableProducts: TopProfitableProductStat[] = Object.values(profitabilityMap)
-      .sort((a, b) => b.profit - a.profit)
-      .slice(0, 5)
-      .map((p) => ({
-        ...p,
-        marginPct: p.revenue > 0 ? Math.round((p.profit / p.revenue) * 100) : 0,
-      }));
-
-    // 3. Ranking Real de Top 5 Clientes por Volumen de Facturación
-    const clientSalesMap: Record<string, TopClientStat> = {};
-    validInvoices.forEach((inv) => {
-      const customerName =
-        inv.metadata?.customer_snapshot?.name ||
-        inv.customer_name ||
-        (rawClients.find((c) => c.id === inv.entity_id)?.name) ||
-        'Cliente Mostrador';
-      const key = customerName.trim();
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-      if (!clientSalesMap[key]) {
-        clientSalesMap[key] = {
-          id: inv.entity_id,
-          name: key,
-          purchases: 0,
-          totalSpent: 0,
-        };
-      }
-      clientSalesMap[key].purchases += 1;
-      clientSalesMap[key].totalSpent += amt;
-    });
-
-    const topClients: TopClientStat[] = Object.values(clientSalesMap)
-      .sort((a, b) => b.totalSpent - a.totalSpent)
-      .slice(0, 5);
-
-    // 4. Desglose Real de Métodos de Pago (Sin defaults a efectivo)
-    const paymentMap: Record<string, { amount: number; count: number }> = {};
-    const methodColors: Record<string, string> = {
-      cash: '#10b981',
-      efectivo: '#10b981',
-      card: '#3b82f6',
-      tarjeta: '#3b82f6',
-      transfer: '#8b5cf6',
-      transferencia: '#8b5cf6',
-      pago_movil: '#06b6d4',
-      zelle: '#6366f1',
-      mixed: '#f59e0b',
-      no_especificado: '#94a3b8',
-    };
-
-    validInvoices.forEach((inv) => {
-      const payments = inv.metadata?.payments;
-      if (Array.isArray(payments) && payments.length > 0) {
-        payments.forEach((p: any) => {
-          const m = (p.method || 'no_especificado').toLowerCase();
-          const amt = Number(p.amount || 0);
-          if (!paymentMap[m]) paymentMap[m] = { amount: 0, count: 0 };
-          paymentMap[m].amount += amt;
-          paymentMap[m].count += 1;
-        });
-      } else {
-        const rawMethod = inv.metadata?.payment_method;
-        const m = rawMethod ? String(rawMethod).toLowerCase().trim() : 'no_especificado';
-        const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-        if (!paymentMap[m]) paymentMap[m] = { amount: 0, count: 0 };
-        paymentMap[m].amount += amt;
-        paymentMap[m].count += 1;
-      }
-    });
-
-    const paymentMethods: PaymentMethodStat[] = Object.entries(paymentMap).map(([k, v]) => {
-      const cleanLabel =
-        k === 'cash' || k === 'efectivo'
-          ? 'Efectivo USD/VES'
-          : k === 'pago_movil'
-          ? 'Pago Móvil'
-          : k === 'card' || k === 'tarjeta'
-          ? 'Tarjeta Débito/Crédito'
-          : k === 'transfer' || k === 'transferencia'
-          ? 'Transferencia Bancaria'
-          : k === 'zelle'
-          ? 'Zelle'
-          : k === 'binance' || k === 'binance_pay'
-          ? 'Binance Pay (USDT)'
-          : k === 'mixed'
-          ? 'Cobro Mixto / Combinado'
-          : k === 'no_especificado'
-          ? 'Sin Método Especificado'
-          : k;
-
-      return {
-        method: cleanLabel,
-        amount: v.amount,
-        count: v.count,
-        percentage: totalRevenue > 0 ? Math.round((v.amount / totalRevenue) * 100) : 0,
-        color: methodColors[k] || '#64748b',
-      };
-    });
-
-    // 5. Inventario Fáctico: Costo Real vs Venta (CERO estimación al 70%)
-    const products = rawItems.filter((i) => i.type === 'product');
-    let unassignedCostCount = 0;
-
-    const totalInventoryCost = products.reduce((sum, i) => {
-      const rawCost = Number(i.cost ?? i.acquisition_cost ?? i.cost_price ?? 0);
-      const stock = Number(i.stock ?? i.stock_quantity ?? 0);
-      if (isNaN(rawCost) || rawCost === 0) {
-        unassignedCostCount++;
-        return sum; // Estrictamente $0.00 si no fue parametrizado
-      }
-      return sum + rawCost * Math.max(0, stock);
-    }, 0);
-
-    const totalInventorySale = products.reduce((sum, i) => {
-      const price = Number(i.base_price ?? 0);
-      const stock = Number(i.stock ?? i.stock_quantity ?? 0);
-      return sum + price * Math.max(0, stock);
-    }, 0);
-
-    const potentialGrossProfit = totalInventorySale - totalInventoryCost;
-    const potentialGrossMarginPct =
-      totalInventorySale > 0 && totalInventoryCost > 0
-        ? ((potentialGrossProfit / totalInventorySale) * 100)
-        : 0;
-
-    const lowStockAlerts: AlertRow[] = products
-      .filter((i) => {
-        const stock = Number(i.stock ?? i.stock_quantity ?? 0);
-        const min = Number(i.metadata?.min_stock ?? i.min_stock_alert ?? 5);
-        return stock <= min;
-      })
-      .slice(0, 10)
-      .map((i) => ({
-        id: i.id,
-        name: i.name,
-        stock: Number(i.stock ?? i.stock_quantity ?? 0),
-        minStock: Number(i.metadata?.min_stock ?? i.min_stock_alert ?? 5),
-        category: i.category || 'General',
-      }));
-
-    // 6. Inventario por Categoría
-    const categoryMap: Record<string, CategoryStat> = {};
-    products.forEach((p) => {
-      const cat = (p.category || 'Sin Categoría').trim();
-      const stock = Math.max(0, Number(p.stock ?? p.stock_quantity ?? 0));
-      const cost = Number(p.cost ?? p.acquisition_cost ?? p.cost_price ?? 0);
-      const price = Number(p.base_price ?? 0);
-      if (!categoryMap[cat]) {
-        categoryMap[cat] = { name: cat, count: 0, totalCost: 0, totalSale: 0 };
-      }
-      categoryMap[cat].count += 1;
-      categoryMap[cat].totalCost += cost * stock;
-      categoryMap[cat].totalSale += price * stock;
-    });
-
-    const categoryStats: CategoryStat[] = Object.values(categoryMap).sort(
-      (a, b) => b.totalSale - a.totalSale
-    );
-
-    // 7. Cartera Real: CxC vs CxP
-    const totalCxC =
-      rawClients.reduce((sum, c) => sum + Number(c.metadata?.total_debt || 0), 0) +
-      pendingRevenue;
-
-    const openPOs = rawPOs.filter((po) => po.status !== 'paid' && po.status !== 'annulled');
-    const totalCxP = openPOs.reduce((sum, po) => {
-      const linesTotal = (po.lines || []).reduce(
-        (acc: number, l: any) => acc + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0),
-        0
-      );
-      return sum + (linesTotal > 0 ? linesTotal : Number(po.total_amount || 0));
-    }, 0);
-
-    const totalPortfolio = totalCxC + totalCxP;
-    const cxcPercentage = totalPortfolio > 0 ? Math.round((totalCxC / totalPortfolio) * 100) : 0;
-    const cxpPercentage = totalPortfolio > 0 ? Math.round((totalCxP / totalPortfolio) * 100) : 0;
-
-    // 8. Citas y Operaciones Reales
-    const periodAppointments = rawAppointments.filter((a) =>
-      isDateInPeriod(a.created_at || (a as any).date || (a as any).start_time, period, customStartDate, customEndDate)
-    );
-    const totalAppointments = periodAppointments.length;
-    const completedAppointments = periodAppointments.filter((a) => a.status === 'completed').length;
-    const cancelledAppointments = periodAppointments.filter(
-      (a) => a.status === 'cancelled' || a.status === 'no_show'
-    ).length;
-    const effectiveAppointments = totalAppointments - cancelledAppointments;
-    const attendanceRate =
-      totalAppointments === 0
-        ? null // Cero fake: reporta null para mostrar "Sin registros"
-        : effectiveAppointments > 0
-        ? Math.min(100, Math.round((completedAppointments / effectiveAppointments) * 100))
-        : 0;
-
-    // 9. Asistencia de Colaboradores en el Período
-    const periodAttendanceLogs = rawAttendanceLogs.filter((log) =>
-      isDateInPeriod(log.created_at, period, customStartDate, customEndDate)
-    );
-
-    // 10. Agrupación Cronológica Real de Ventas para el Gráfico SVG
-    const dateSalesMap: Record<string, { label: string; amount: number; count: number; date: Date }> = {};
-
-    validInvoices.forEach((inv) => {
-      const d = new Date(inv.issue_date || inv.created_at);
-      if (isNaN(d.getTime())) return;
-      const amt = Number(inv.total_amount ?? inv.subtotal_amount ?? 0);
-
-      let key = '';
-      let label = '';
-
-      if (period === 'today') {
-        const hour = d.getHours();
-        key = `${hour.toString().padStart(2, '0')}:00`;
-        label = key;
-      } else if (period === 'week' || period === 'month' || period === 'custom') {
-        key = `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`;
-        label = `${d.getDate()} ${d.toLocaleDateString('es', { month: 'short' })}`;
-      } else {
-        key = `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}`;
-        label = d.toLocaleDateString('es', { month: 'short', year: '2-digit' });
-      }
-
-      if (!dateSalesMap[key]) {
-        dateSalesMap[key] = { label, amount: 0, count: 0, date: d };
-      }
-      dateSalesMap[key].amount += amt;
-      dateSalesMap[key].count += 1;
-    });
-
-    const realBuckets: SalesBucket[] = Object.keys(dateSalesMap)
-      .sort()
-      .map((k) => ({
-        label: dateSalesMap[k].label,
-        amount: dateSalesMap[k].amount,
-        count: dateSalesMap[k].count,
-      }));
-
-    // 11. Lista de Últimas 8 Facturas del Período
-    const recentInvoices = [...periodInvoices]
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 8);
-
-    return {
-      todayRevenue,
-      todaySalesCount,
-      todayAnnulledRevenue,
-      todayAnnulledCount,
-      todaySpent,
-      todayPurchasesCount,
-      periodSpent,
-      periodPurchasesCount,
-      periodInvoicesCount: periodInvoices.length,
-      validInvoicesCount: validInvoices.length,
-      annulledRevenue,
-      annulledCount,
-      totalRevenue,
-      pendingRevenue,
-      pendingInvoicesCount: pendingInvoices.length,
-      averageTicket,
-      dailySalesAverage,
-      activeDaysCount,
-      peakDay,
-      peakHour,
-      dayOfWeekStats,
-      realCOGS,
-      realGrossProfit,
-      realGrossMarginPct,
-      topProducts,
-      topProfitableProducts,
-      topClients,
-      paymentMethods,
-      productsCount: products.length,
-      totalInventoryCost,
-      totalInventorySale,
-      potentialGrossProfit,
-      potentialGrossMarginPct,
-      unassignedCostCount,
-      lowStockAlerts,
-      categoryStats,
-      clientsCount: rawClients.length,
-      activeClientsCount: rawClients.filter((c) => c.status === 'active').length,
-      totalCxC,
-      totalCxP,
-      cxcPercentage,
-      cxpPercentage,
-      openPOsCount: openPOs.length,
-      employeesCount: rawEmployees.length,
-      totalAppointments,
-      completedAppointments,
-      cancelledAppointments,
-      attendanceRate,
-      periodAttendanceCount: periodAttendanceLogs.length,
-      buckets: realBuckets,
-      recentInvoices,
-      netProfitAccounting: accountingIncome?.netProfit ?? 0,
-    };
-  }, [
-    rawInvoices,
-    rawItems,
-    rawClients,
-    rawPOs,
-    rawEmployees,
-    rawAppointments,
-    rawAttendanceLogs,
-    accountingIncome,
-    period,
-    customStartDate,
-    customEndDate,
-  ]);
 
   /* ─────────────────────────────────────────────
      Exportación Ejecutiva a CSV (Fáctica)
@@ -962,10 +340,20 @@ export default function EstadisticasPage() {
     );
   }
 
+  const fmtMoney = useCallback((n: number): string => {
+    const rate = metrics.exchangeRate > 0 ? metrics.exchangeRate : 0;
+    if (displayCurrency === 'VES' && rate > 0) {
+      const bs = (n || 0) * rate;
+      if (Math.abs(bs) >= 1_000_000) return `Bs. ${(bs / 1_000_000).toFixed(2)}M`;
+      return `Bs. ${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    return fmt(n);
+  }, [displayCurrency, metrics.exchangeRate]);
+
   const maxBucketAmount = Math.max(...metrics.buckets.map((b) => b.amount), 1);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8 pb-24 sm:pb-8">
       {/* ── Header Ejecutivo ── */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-border/60 pb-6">
         <div>
@@ -977,43 +365,55 @@ export default function EstadisticasPage() {
               Estadísticas & Business Intelligence
             </h1>
           </div>
-          <p className="text-sm mt-1 text-muted-foreground flex items-center gap-2">
+          <p className="text-sm mt-1 text-muted-foreground flex items-center gap-2 flex-wrap">
             <Building2 size={14} />
             <span className="font-medium text-foreground">{currentTenant?.name}</span>
             {lastUpdated && (
               <>
                 <span>·</span>
                 <span className="text-xs">
-                  Datos en vivo de base de datos ({lastUpdated.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })})
+                  En vivo ({lastUpdated.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })})
                 </span>
               </>
+            )}
+            {metrics.exchangeRate > 0 && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-primary-50 text-primary">
+                BCV Bs. {metrics.exchangeRate.toFixed(2)}
+              </span>
             )}
           </p>
         </div>
 
-        {/* Acciones de Cabecera: botón de refrescar visible tanto en móvil como en PC */}
-        <div className="flex items-center gap-2">
+        {/* Acciones de Cabecera: Bimoneda, Actualizar y CSV visibles en móvil y PC */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {metrics.exchangeRate > 0 && (
+            <button
+              type="button"
+              onClick={() => setDisplayCurrency((c) => (c === 'USD' ? 'VES' : 'USD'))}
+              className="min-h-[42px] flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary-50 border border-primary/20 text-primary text-xs font-black transition-all btn-haptic"
+              title="Alternar visualización entre Dólares (USD) y Bolívares BCV (Bs.)"
+            >
+              <span>{displayCurrency === 'USD' ? '$ USD' : 'Bs. VES'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={load}
             disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-card border border-border text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition-all btn-haptic disabled:opacity-50 shadow-2xs"
+            className="min-h-[42px] flex items-center gap-1.5 px-3 py-2 rounded-xl bg-card border border-border text-foreground hover:bg-muted text-xs font-bold transition-all btn-haptic disabled:opacity-50 shadow-2xs"
             title="Sincronizar y recargar datos de Supabase"
           >
-            <RefreshCw size={14} className={isLoading ? 'animate-spin text-primary' : 'text-slate-400'} />
+            <RefreshCw size={14} className={isLoading ? 'animate-spin text-primary' : 'text-muted-foreground'} />
             <span>Actualizar</span>
           </button>
-          
-          <div className="hidden md:flex items-center gap-2">
-            <button
-              onClick={handleExportCSV}
-              className="btn-base btn-secondary btn-haptic flex items-center gap-2 text-xs py-2 px-3"
-              title="Exportar métricas fácticas a CSV"
-            >
-              <Download size={15} />
-              Exportar CSV
-            </button>
-          </div>
+          <button
+            onClick={handleExportCSV}
+            className="btn-base btn-secondary btn-haptic flex items-center gap-2 text-xs py-2 px-3"
+            title="Exportar métricas fácticas a CSV"
+          >
+            <Download size={15} />
+            <span className="hidden sm:inline">Exportar</span> CSV
+          </button>
         </div>
       </div>
 
@@ -1178,12 +578,12 @@ export default function EstadisticasPage() {
       ───────────────────────────────────────────── */}
       {activeTab === 'overview' && (
         <section className="space-y-6">
-          {/* Fila 1: Rendimiento Comercial según el Período Seleccionado */}
+          {/* Fila 1: Cockpit Ejecutivo (4 KPIs No Duplicados + Coherencia NIIF) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <KPICard
               label={
                 period === 'today'
-                  ? 'Vendido Hoy (Neto)'
+                  ? 'Ventas Netas (Hoy)'
                   : period === 'week'
                   ? 'Ventas Netas (7D)'
                   : period === 'month'
@@ -1194,11 +594,11 @@ export default function EstadisticasPage() {
                   ? 'Ventas Netas en Rango'
                   : 'Ventas Netas Totales'
               }
-              value={fmt(period === 'today' ? metrics.todayRevenue : metrics.totalRevenue)}
+              value={fmtMoney(period === 'today' ? metrics.todayRevenue : metrics.totalRevenue)}
               subValue={
                 (period === 'today' ? metrics.todayAnnulledCount : metrics.annulledCount) > 0
-                  ? `${period === 'today' ? metrics.todaySalesCount : metrics.validInvoicesCount} cobradas · ${period === 'today' ? metrics.todayAnnulledCount : metrics.annulledCount} extornadas (-${fmt(period === 'today' ? metrics.todayAnnulledRevenue : metrics.annulledRevenue)})`
-                  : `${period === 'today' ? metrics.todaySalesCount : metrics.validInvoicesCount} venta(s) cobradas`
+                  ? `${period === 'today' ? metrics.todaySalesCount : metrics.validInvoicesCount} cobradas · ${period === 'today' ? metrics.todayAnnulledCount : metrics.annulledCount} extornadas`
+                  : `${period === 'today' ? metrics.todaySalesCount : metrics.validInvoicesCount} venta(s) · Ticket prom. ${fmtMoney(metrics.averageTicket)}`
               }
               trend={metrics.totalRevenue > 0 ? 'up' : 'neutral'}
               icon={<DollarSign size={20} />}
@@ -1208,54 +608,44 @@ export default function EstadisticasPage() {
               linkLabel={hasCaja ? 'Ver Caja POS' : undefined}
             />
             <KPICard
-              label={
-                period === 'today'
-                  ? 'Gastado Hoy'
-                  : period === 'week'
-                  ? 'Compras (Últimos 7 Días)'
-                  : period === 'month'
-                  ? 'Compras del Mes'
-                  : period === 'year'
-                  ? 'Compras del Año'
-                  : period === 'custom'
-                  ? 'Gastos en Rango'
-                  : 'Compras Totales'
-              }
-              value={fmt(period === 'today' ? metrics.todaySpent : metrics.periodSpent)}
+              label={period === 'today' ? 'Compras de Hoy' : 'Compras y Abastecimiento'}
+              value={fmtMoney(period === 'today' ? metrics.todaySpent : metrics.periodSpent)}
               subValue={`${period === 'today' ? metrics.todayPurchasesCount : metrics.periodPurchasesCount} compra(s) registradas`}
               trend={metrics.periodSpent > 0 ? 'down' : 'neutral'}
               icon={<ShoppingCart size={20} />}
-              accentColor="#ef4444"
-              accentBg="rgba(239, 68, 68, 0.1)"
+              accentColor="var(--danger)"
+              accentBg="var(--danger-50)"
               onClick={hasCompras ? () => router.push('/compras') : undefined}
               linkLabel={hasCompras ? 'Ver Compras' : undefined}
             />
             <KPICard
-              label={period === 'custom' ? 'Ingresos en Período' : 'Ingresos Facturados'}
-              value={fmt(metrics.totalRevenue)}
-              subValue={`${metrics.validInvoicesCount} facturas cobradas`}
-              trend={metrics.totalRevenue > 0 ? 'up' : 'neutral'}
+              label="Margen & Utilidad Real"
+              value={`${metrics.realGrossMarginPct.toFixed(1)}%`}
+              subValue={`Bruta: ${fmtMoney(metrics.realGrossProfit)} · Neta NIIF: ${fmtMoney(metrics.netProfitAccounting)}`}
+              trend={metrics.realGrossMarginPct >= 20 ? 'up' : 'neutral'}
               icon={<TrendingUp size={20} />}
               accentColor="var(--primary)"
               accentBg="var(--primary-50)"
-              onClick={hasCaja ? () => router.push('/caja') : undefined}
-              linkLabel={hasCaja ? 'Ver Caja POS' : undefined}
+              onClick={() => router.push('/contabilidad')}
+              linkLabel="Ver Contabilidad"
             />
             <KPICard
-              label="Rentabilidad Real de Venta"
-              value={`${metrics.realGrossMarginPct.toFixed(1)}%`}
-              subValue={`Utilidad: +${fmt(metrics.realGrossProfit)} s/ ventas`}
-              trend={metrics.realGrossMarginPct >= 20 ? 'up' : 'neutral'}
-              icon={<TrendingUp size={20} />}
-              accentColor="var(--success)"
-              accentBg="var(--success-50)"
+              label="Cuentas por Cobrar (CxC)"
+              value={fmtMoney(metrics.totalCxC)}
+              subValue={hasCompras ? `CxP proveedores: ${fmtMoney(metrics.totalCxP)}` : 'Saldos exigibles'}
+              trend={metrics.totalCxC >= metrics.totalCxP ? 'up' : 'down'}
+              icon={<Wallet size={20} />}
+              accentColor="var(--warning)"
+              accentBg="var(--warning-50)"
+              onClick={hasCRM ? () => router.push('/clientes') : undefined}
+              linkLabel={hasCRM ? 'Ver Clientes' : undefined}
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <KPICard
-              label="Promedio de Ventas Diarias"
-              value={`${fmt(metrics.dailySalesAverage)}/día`}
+              label="Promedio Diario de Venta"
+              value={`${fmtMoney(metrics.dailySalesAverage)}/día`}
               subValue={metrics.validInvoicesCount > 0 ? `En ${metrics.activeDaysCount} día(s) con actividad` : 'Sin actividad en período'}
               trend={metrics.dailySalesAverage > 0 ? 'up' : 'neutral'}
               icon={<Calendar size={20} />}
@@ -1263,18 +653,9 @@ export default function EstadisticasPage() {
               accentBg="var(--primary-50)"
             />
             <KPICard
-              label="Ticket Promedio"
-              value={fmt(metrics.averageTicket)}
-              subValue={metrics.validInvoicesCount > 0 ? 'Por cliente / venta completada' : 'Sin ventas en período'}
-              trend="neutral"
-              icon={<ShoppingCart size={20} />}
-              accentColor="var(--primary)"
-              accentBg="var(--primary-50)"
-            />
-            <KPICard
               label="Día Pico de Ventas"
               value={metrics.peakDay?.amount ? metrics.peakDay.dayName : 'N/A'}
-              subValue={metrics.peakDay?.amount ? `${fmt(metrics.peakDay.amount)} (${metrics.peakDay.percentage}% del total)` : 'Sin ventas registradas'}
+              subValue={metrics.peakDay?.amount ? `${fmtMoney(metrics.peakDay.amount)} (${metrics.peakDay.percentage}% del total)` : 'Sin ventas registradas'}
               trend="neutral"
               icon={<Award size={20} />}
               accentColor="var(--warning)"
@@ -1283,7 +664,7 @@ export default function EstadisticasPage() {
             <KPICard
               label="Hora Pico Más Concurrida"
               value={metrics.peakHour?.label || 'N/A'}
-              subValue={metrics.peakHour?.count ? `${metrics.peakHour.count} ventas (${fmt(metrics.peakHour.amount)})` : 'Sin datos suficientes'}
+              subValue={metrics.peakHour?.count ? `${metrics.peakHour.count} ventas (${fmtMoney(metrics.peakHour.amount)})` : 'Sin datos suficientes'}
               trend="neutral"
               icon={<Clock size={20} />}
               accentColor="var(--info)"
@@ -1292,7 +673,7 @@ export default function EstadisticasPage() {
             {hasInventario ? (
               <KPICard
                 label="Valuación al Costo Real"
-                value={fmt(metrics.totalInventoryCost)}
+                value={fmtMoney(metrics.totalInventoryCost)}
                 subValue={
                   metrics.unassignedCostCount > 0
                     ? `${metrics.unassignedCostCount} ítems sin costo`
@@ -1316,17 +697,6 @@ export default function EstadisticasPage() {
                 accentBg="var(--info-50)"
               />
             )}
-            <KPICard
-              label="Cuentas por Cobrar (CxC)"
-              value={fmt(metrics.totalCxC)}
-              subValue={hasCompras ? `CxP a proveedores: ${fmt(metrics.totalCxP)}` : 'Saldos exigibles'}
-              trend={metrics.totalCxC >= metrics.totalCxP ? 'up' : 'down'}
-              icon={<Wallet size={20} />}
-              accentColor="var(--warning)"
-              accentBg="var(--warning-50)"
-              onClick={hasCRM ? () => router.push('/clientes') : undefined}
-              linkLabel={hasCRM ? 'Ver Clientes' : undefined}
-            />
           </div>
 
           {/* Gráfico de Ventas Reales & Métodos de Pago Reales */}
@@ -1358,15 +728,15 @@ export default function EstadisticasPage() {
                     </p>
                   </div>
                 ) : (
-                  <div className="relative pt-6 pb-2">
-                    <div className="h-48 w-full flex items-end gap-1.5 sm:gap-4 px-2">
+                  <div className="relative pt-6 pb-2 overflow-x-auto">
+                    <div className="h-48 min-w-full w-max flex items-end gap-2 sm:gap-4 px-2">
                       {metrics.buckets.map((b, idx) => {
                         const heightPercent =
                           maxBucketAmount > 0 ? Math.round((b.amount / maxBucketAmount) * 100) : 0;
                         return (
                           <div
                             key={idx}
-                            className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group relative cursor-pointer"
+                            className="flex-1 min-w-[40px] sm:min-w-[48px] flex flex-col items-center gap-1.5 h-full justify-end group relative cursor-pointer"
                           >
                             {/* Monto siempre visible (solución para móvil y pantallas táctiles) */}
                             {b.amount > 0 && (
@@ -1822,8 +1192,8 @@ export default function EstadisticasPage() {
                   <tbody className="divide-y divide-border/40">
                     {metrics.recentInvoices.map((inv) => {
                       const clientName =
+                        inv.customer_name ||
                         inv.metadata?.customer_snapshot?.name ||
-                        (rawClients.find((c) => c.id === inv.entity_id)?.name) ||
                         'Cliente Mostrador';
                       const pm = inv.metadata?.payment_method || 'Sin registrar';
                       const d = new Date(inv.issue_date || inv.created_at);

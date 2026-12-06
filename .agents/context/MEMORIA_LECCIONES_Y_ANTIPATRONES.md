@@ -109,6 +109,16 @@
   - Mantener `typescript.ignoreBuildErrors: false` y compuerta bloqueante `.github/workflows/qa-gate.yml` (`tsc`, `runner.ts`, `preflight`, `test:sandbox`, `build` + escaneo `.next/static`, y Playwright real).
   - Toda prueba E2E real usa el Sandbox aislado **`QA-AUTO`** (`e2e/helpers/seed_qa_tenant.ts`), sesión real `@supabase/ssr` y listener de observabilidad cero-errores (`e2e/fixtures/observability.ts`).
 
+### 3.6 "Pseudo-documentos en `documents`, firma de `calculateAVCO` y token `--muted` oscuro"
+* **El Error (2026-12-06):**
+  1. Varios registros auxiliares (`journal_entry`, `whatsapp_log`, `payroll_slip`, `GAS-`, `COM-`) viven dentro de `documents` con `type: 'invoice'` o `'purchase_order'`; sin filtrar `metadata.actual_type` y prefijos (`JE-`, `WA-`, `PAY-`, `GAS-`, `COM-`), inflaban Estadísticas, CxC/CxP y arqueos de Caja.
+  2. Llamar `calculateAVCO(currentStock, ...)` posicionalmente en lugar de `calculateAVCO({ currentStock, currentCost, newPurchasedQuantity, newPurchasedUnitCost })` fallaría en `tsc --noEmit` con `ignoreBuildErrors: false`.
+  3. En `globals.css`, `--muted: #94A3B8` sin exposición en `@theme` provocaba fondos oscuros ilegibles donde se usaba `bg-muted`.
+* **Regla Preventiva:**
+  - Toda consulta analítica o de cartera sobre `documents` DEBE filtrar explícitamente `actual_type`, prefijos internos y `is_debt_payment`.
+  - Toda matemática de costo promedio ponderado invoca `calculateAVCO({ ... })` con `AVCOCalculationInput` y lee `.newStock` / `.newAverageCost`.
+  - Usar `--surface-subtle` mapeado a `--color-muted` y `<StatusBadge>` / `<PageHeader>` como sistema visual único.
+
 ---
 
 ## ⚡ CATEGORÍA 4: PROTOCOLO DE APRENDIZAJE VIVO (CÓMO REGISTRAR UN NUEVO ERROR)

@@ -14,6 +14,7 @@ import { PurchaseOrderTab } from '@/components/compras/PurchaseOrderTab';
 import { MatchValidationTab } from '@/components/compras/MatchValidationTab';
 import { SkeletonTable } from '@/components/ui/SkeletonTable';
 import { UnderlineTabs } from '@/components/ui/Tabs';
+import { PageHeader } from '@/components/ui/PageHeader';
 import { useActionActor } from '@/hooks/useActionActor';
 import { AuditTrailSection } from '@/components/ui/AuditTrailSection';
 import { isModuleActive } from '@/lib/core/kernel/moduleRegistry';
@@ -120,28 +121,22 @@ function ComprasPageContent() {
     <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 animate-in fade-in duration-300 relative z-10">
       
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/60 pb-5">
-        <div>
-          <h1 className="text-3xl font-black text-foreground tracking-tight flex items-center gap-3 font-sans">
-            <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center border border-orange-500/20 shrink-0">
-              <ShoppingCart size={22} />
-            </div>
-            Compras y Proveedores (AP)
-          </h1>
-          <p className="text-slate-500 font-medium text-sm mt-1 font-sans">
-            Gestión de abastecimiento, órdenes de compra e inspección 3-Way Match
-          </p>
-        </div>
-
-        <button
-          onClick={loadData}
-          disabled={isLoading}
-          className="btn-base btn-secondary btn-sm flex items-center gap-2"
-        >
-          <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
-          Actualizar Datos
-        </button>
-      </div>
+      <PageHeader
+        title="Compras y Proveedores (AP)"
+        subtitle="Gestión de abastecimiento, órdenes de compra e inspección 3-Way Match"
+        icon={<ShoppingCart size={22} />}
+        accentClass="bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20"
+        actions={
+          <button
+            onClick={loadData}
+            disabled={isLoading}
+            className="btn-base btn-secondary btn-sm flex items-center gap-2"
+          >
+            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
+            Actualizar Datos
+          </button>
+        }
+      />
 
       {/* Tabs de Navegación Stripe-Style */}
       <UnderlineTabs

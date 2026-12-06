@@ -73,35 +73,49 @@ export async function getCustomerHistoryAction(
       return { success: false, error: 'Cliente no encontrado.' };
     }
 
-    // 2. Obtener últimas 25 ventas emitidas al cliente
+    // 2. Obtener historial real del cliente (incluyendo status y filtrando asientos/logs internos)
     const { data: documents, error: docsError } = await supabaseAdmin
       .from('documents')
-      .select('id, document_number, total_amount, metadata, created_at')
+      .select('id, document_number, total_amount, status, metadata, created_at')
       .eq('tenant_id', tenantId)
       .eq('entity_id', customerId)
       .eq('type', 'invoice')
       .order('created_at', { ascending: false })
-      .limit(25);
+      .limit(200);
 
     if (docsError) {
       console.warn('Error al buscar compras del cliente:', docsError.message);
     }
 
-    const docsList = documents || [];
+    const { getExchangeRate } = await import('@/lib/core/currencyEngine');
+    const tenantFx = await getExchangeRate('VES', tenantId).catch(() => ({ rate: 0 }));
+
+    const INTERNAL_ACTUAL_TYPES = new Set(['journal_entry', 'whatsapp_log', 'payroll_slip']);
+    const docsList = (documents || []).filter((doc: any) => {
+      const actualType = String(doc.metadata?.actual_type || '').toLowerCase();
+      if (INTERNAL_ACTUAL_TYPES.has(actualType)) return false;
+      if (doc.document_number?.startsWith('JE-')) return false;
+      return true;
+    });
+
     let totalSpentUSD = 0;
     let totalSpentVES = 0;
+    let validPurchaseCount = 0;
     const paymentMethodCounts: Record<string, number> = {};
 
     const purchases: CustomerHistoryItem[] = docsList.map((doc: any) => {
+      const isAnnulled = doc.status === 'annulled' || doc.status === 'voided';
       const totalUSD = Number(doc.total_amount) || 0;
-      totalSpentUSD += totalUSD;
-
-      const rate = Number(doc.metadata?.exchange_rate) || 36.5;
+      const rate = Number(doc.metadata?.exchange_rate) || Number(tenantFx?.rate || 0) || 1;
       const totalVES = Number(doc.metadata?.total_local) || (totalUSD * rate);
-      totalSpentVES += totalVES;
-
       const method = doc.metadata?.payment_method || 'Efectivo';
-      paymentMethodCounts[method] = (paymentMethodCounts[method] || 0) + 1;
+
+      if (!isAnnulled) {
+        validPurchaseCount += 1;
+        totalSpentUSD += totalUSD;
+        totalSpentVES += totalVES;
+        paymentMethodCounts[method] = (paymentMethodCounts[method] || 0) + 1;
+      }
 
       const rawLines = doc.metadata?.cart_lines || [];
       const items = Array.isArray(rawLines)
@@ -139,7 +153,7 @@ export async function getCustomerHistoryAction(
       }
     }
 
-    const purchaseCount = docsList.length;
+    const purchaseCount = validPurchaseCount;
     const averageTicketUSD = purchaseCount > 0 ? Number((totalSpentUSD / purchaseCount).toFixed(2)) : 0;
 
     return {
@@ -159,10 +173,10 @@ export async function getCustomerHistoryAction(
           totalSpentVES: Number(totalSpentVES.toFixed(2)),
           purchaseCount,
           averageTicketUSD,
-          lastPurchaseDate: docsList[0]?.created_at || null,
+          lastPurchaseDate: docsList.find((d: any) => d.status !== 'annulled' && d.status !== 'voided')?.created_at || null,
           favoritePaymentMethod: purchaseCount > 0 ? favoritePaymentMethod : 'N/A'
         },
-        purchases
+        purchases: purchases.slice(0, 50)
       }
     };
   } catch (err: any) {

@@ -29,10 +29,11 @@ const UNIVERSAL_COLUMNS = [
 const PRIORITY_LABELS: Record<string, string> = { high: '🔴', medium: '🟡', low: '🟢' };
 
 const normalizeColumnStatus = (status: string): string => {
+  if (status === 'annulled' || status === 'voided' || status === 'cancelled') return 'annulled';
   if (status === 'draft' || status === 'presupuestado' || status === 'recibido') return 'draft';
-  if (status === 'in_progress' || status === 'en_tratamiento' || status === 'en_reparacion' || status === 'diagnostico') return 'in_progress';
+  if (status === 'in_progress' || status === 'approved' || status === 'partial' || status === 'received' || status === 'en_tratamiento' || status === 'en_reparacion' || status === 'diagnostico') return 'in_progress';
   if (status === 'in_review' || status === 'en_laboratorio' || status === 'control_post' || status === 'listo') return 'in_review';
-  if (status === 'invoiced' || status === 'concluido' || status === 'entregado') return 'invoiced';
+  if (status === 'invoiced' || status === 'completed' || status === 'paid' || status === 'closed' || status === 'concluido' || status === 'entregado') return 'invoiced';
   return 'draft';
 };
 

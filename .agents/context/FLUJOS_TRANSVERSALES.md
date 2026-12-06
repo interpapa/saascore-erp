@@ -83,3 +83,18 @@ sequenceDiagram
 4. **Impacto en Contabilidad NIIF:**
    - Si `taxes_enabled = false`: El sistema opera en "Solo Gestión Interna" (0% IVA). La cuenta `2.1.02.01 (Débito Fiscal por Pagar)` se mantiene en 0.
    - Si `taxes_enabled = true`: El sistema opera como "Contribuyente Formal". Cada venta desglosa IVA/IGTF, timbra el documento con hash SHA-256 y alimenta el Libro de Ventas Fiscal para la declaración de la Forma 30.
+
+---
+
+## 6. Flujo Ecosistema Integrado: POS (IGTF Mixto / Abonos / Extornos) ➔ Compras AVCO ➔ BI Server-Side
+
+1. **Caja POS (`checkout.ts` + `taxEngine.ts`):**
+   - Calcula IVA e IGTF (3%) **proporcional únicamente sobre el tramo pagado en divisas** cuando el pago es `mixed`, sincronizado entre cliente POS y servidor.
+   - Si `is_debt_payment = true`, el abono reduce `1.1.02.01 (CxC)` sin inflar ventas (`4.1.01`) ni ingresos de Estadísticas.
+   - Si `voidSaleAction` extorna una venta, revierte stock, restaura deuda de cliente (`1.1.02.01`), reabre citas vinculadas y reversa COGS (`1.1.03.01` vs `5.1.01`) y honorarios profesionales (`2.1.01.02` vs `5.2.03`).
+2. **Compras, Inventario & MRP (`documents.ts`, `items.ts`, `production.ts`, `dental.ts`):**
+   - `receivePurchaseOrderAction` y `adjustItemStockAction` recalculan costo promedio ponderado mediante `calculateAVCO({ currentStock, currentCost, newPurchasedQuantity, newPurchasedUnitCost })` (`src/lib/core/inventory/avcoEngine.ts`).
+   - Las órdenes pagadas antes de recibirse debitan `1.1.04.05 (Anticipos a Proveedores)` y se compensan al recepcionar en almacén, manteniendo trazabilidad en `getInventoryKardexAction`.
+   - `produceBatchAction` y `saveDentalEvolutionAction` aplican AVCO/Kardex y asientos NIC 2 (`1.1.03.05`/`5.1.03` y `5.1.02`/`1.1.03.03`).
+3. **Analítica BI (`/estadisticas` via `src/app/actions/analytics.ts`):**
+   - `getAnalyticsDashboardAction` ejecuta consultas paginadas en servidor con cortes horarios `America/Caracas`, excluye pseudo-documentos (`journal_entry`, `whatsapp_log`, `payroll_slip`, `petty_cash_expense`, `is_debt_payment`), convierte montos `VES -> USD`, calcula COGS histórico sobre `unit_cost` congelado y enlaza `getAccountingWorkspaceAction` para mostrar la utilidad neta NIIF exacta del período.

@@ -66,6 +66,7 @@ import { useActionActor } from '@/hooks/useActionActor';
 import { useToast } from '@/components/core/ToastProvider';
 import { EmptyState } from '@/components/core/EmptyState';
 import { isModuleActive } from '@/lib/core/kernel/moduleRegistry';
+import { calculateTaxes, buildTenantTaxConfig } from '@/lib/core/taxEngine';
 
 interface HeldTicket {
   id: string;
@@ -385,28 +386,41 @@ function CajaPageContent() {
     const meta = order.metadata || {};
     const items = meta.items || [];
     const customerId = order.entity_id || order.entity?.id;
+    const tipAmount = Number(meta.tip || meta.barber?.tipUSD || meta.groomer?.tipUSD || 0);
 
     if (items.length > 0) {
       const lines = items.map((it: any) => ({
         item: {
-          id: it.id || `dental-${it.toothNum}-${(it.procedureName || 'tx').replace(/\s+/g, '-').toLowerCase()}`,
-          name: `${it.procedureName} (Pieza ${it.toothNum})`,
+          id: it.id || `dental-${it.toothNum || 'srv'}-${(it.procedureName || 'tx').replace(/\s+/g, '-').toLowerCase()}`,
+          name: it.toothNum ? `${it.procedureName} (Pieza ${it.toothNum})` : it.procedureName,
           base_price: Number(it.cost || 0),
           type: 'service',
-          category: 'Odontología',
+          category: meta.source === 'barberia' ? 'Barbería' : meta.source === 'grooming' ? 'Peluquería Canina' : 'Odontología',
         },
         quantity: 1,
       }));
+      if (tipAmount > 0) {
+        lines.push({
+          item: {
+            id: `tip-${order.id}`,
+            name: 'Propina / Gratificación',
+            base_price: tipAmount,
+            type: 'service',
+            category: 'Propinas',
+          },
+          quantity: 1,
+        });
+      }
       setTicketLines(lines);
     } else if (order.total_amount > 0) {
       setTicketLines([
         {
           item: {
             id: `dental-order-${order.id}`,
-            name: meta.title || `Consulta Odontológica #${order.document_number}`,
+            name: meta.title || `Consulta / Servicio #${order.document_number}`,
             base_price: Number(order.total_amount),
             type: 'service',
-            category: 'Odontología',
+            category: meta.source === 'barberia' ? 'Barbería' : meta.source === 'grooming' ? 'Peluquería Canina' : 'Odontología',
           },
           quantity: 1,
         },
@@ -417,14 +431,20 @@ function CajaPageContent() {
       setSelectedCustomer(customerId);
     }
 
-    const docId = meta.doctor_id || meta.doctor?.id;
-    const docName = meta.doctor_name || meta.doctor?.name || meta.created_by_doctor;
-    const patName = meta.patient_name || order.entity?.name || meta.title || 'Paciente';
+    const docId = meta.doctor_id || meta.doctor?.id || meta.barber?.id || meta.groomer?.id;
+    const docName = meta.doctor_name || meta.doctor?.name || meta.barber?.name || meta.groomer?.name || meta.created_by_doctor;
+    const patName = meta.patient_name || order.entity?.name || meta.title || 'Cliente';
 
     setLoadedConsultationInfo({
       doctorId: docId,
       doctorName: docName,
-      doctorCommissionPercent: Number(meta.doctor_commission_percent || meta.doctor?.commissionPercent || 0),
+      doctorCommissionPercent: Number(
+        meta.doctor_commission_percent ??
+        meta.doctor?.commissionPercent ??
+        meta.barber?.commissionPercent ??
+        meta.groomer?.commissionPercent ??
+        0
+      ),
       patientName: patName,
       source: meta.source || 'odontologia',
       orderNumber: order.document_number,
@@ -435,8 +455,8 @@ function CajaPageContent() {
 
     toast({
       variant: 'success',
-      title: 'Consulta Cargada en Caja',
-      description: `Orden #${order.document_number} (${docName ? `Dr(a). ${docName}` : 'Odontólogo'} · ${patName}) cargada para cobro.`,
+      title: 'Orden Cargada en Caja',
+      description: `Orden #${order.document_number} (${docName || 'Especialista'} · ${patName}) cargada para cobro.`,
     });
   };
 
@@ -522,7 +542,7 @@ function CajaPageContent() {
       const matchesSearch = !q ||
         i.name?.toLowerCase().includes(q) ||
         i.sku?.toLowerCase().includes(q) ||
-        i.barcode?.toLowerCase().includes(q);
+        (i.barcode || i.metadata?.barcode)?.toLowerCase().includes(q);
 
       const matchesType = filterType === 'all' ? true : i.type === filterType;
       const matchesCategory = filterCategory === 'all' ? true : i.category === filterCategory;
@@ -536,7 +556,7 @@ function CajaPageContent() {
       const exactMatch = items.find(
         (i) =>
           i.sku?.toLowerCase() === searchItem.toLowerCase().trim() ||
-          i.barcode?.toLowerCase() === searchItem.toLowerCase().trim() ||
+          (i.barcode || i.metadata?.barcode)?.toLowerCase() === searchItem.toLowerCase().trim() ||
           i.name?.toLowerCase() === searchItem.toLowerCase().trim()
       );
       if (exactMatch) {
@@ -759,20 +779,22 @@ function CajaPageContent() {
     toast({ variant: 'success', title: 'Precio Modificado', description: `Precio unitario fijado a mano en $${numPrice.toFixed(2)} USD` });
   };
 
-  // Ajuste global del total del ticket (ej: precio mayorista acordado o descuento al ticket)
+  // Ajuste global del total del ticket (ej: precio mayorista acordado o descuento al ticket, respetando IVA si aplica)
   const handleAdjustTicketTotal = (targetTotal: number) => {
     if (isNaN(targetTotal) || targetTotal <= 0 || ticketLines.length === 0) return;
+    const effectiveMultiplier = chargeTaxes ? (1 + taxRate) : 1;
+    const targetSubtotal = Math.round((targetTotal / effectiveMultiplier) * 100) / 100;
     const currentSubtotal = ticketLines.reduce((acc, l) => acc + (l.item.base_price || 0) * l.quantity, 0);
     if (currentSubtotal <= 0) return;
 
-    const ratio = targetTotal / currentSubtotal;
+    const ratio = targetSubtotal / currentSubtotal;
     let distributedSum = 0;
 
     const updated = ticketLines.map((l, idx) => {
       const originalPrice = l.item._originalPrice ?? l.item._retailPrice ?? l.item.base_price ?? 0;
       if (idx === ticketLines.length - 1) {
         // La última línea absorbe cualquier residuo de centavos
-        const targetLineTotal = Math.max(0, targetTotal - distributedSum);
+        const targetLineTotal = Math.max(0, targetSubtotal - distributedSum);
         const unitP = l.quantity > 0 ? Math.round((targetLineTotal / l.quantity) * 100) / 100 : 0;
         return {
           ...l,
@@ -810,7 +832,7 @@ function CajaPageContent() {
     toast({
       variant: 'success',
       title: 'Total de Venta Reajustado',
-      description: `El ticket ahora suma $${targetTotal.toFixed(2)} USD. La factura y contabilidad registrarán exactamente este monto.`,
+      description: `El ticket ahora suma $${targetTotal.toFixed(2)} USD${chargeTaxes ? ' (IVA incluido)' : ''}. La factura y contabilidad registrarán exactamente este monto.`,
     });
   };
 
@@ -818,13 +840,25 @@ function CajaPageContent() {
     setTicketLines([]);
     setCashTenderedUSD('');
     setCashTenderedVES('');
+    setMixedPayments({ cash: 0, card: 0, transfer: 0, credit: 0 });
     setLinkedAppointmentId(null);
+    setLinkedDentalDocId(null);
+    setLoadedConsultationInfo(null);
+    setShowDeliveryAccordion(false);
+    setDeliveryAddress('');
+    setDeliveryDate('');
+    setDeliveryContact('');
+    setDeliveryPhone('');
   };
 
-  // Cálculos Financieros Bimoneda (USD y VES)
+  // Cálculos Financieros Bimoneda (USD y VES) alineados con TaxEngine / checkout.ts (IVA + IGTF 3% proporcional)
   const fiscalSettings = currentTenant?.metadata?.fiscal_settings;
   const isTaxEnabled = Boolean(fiscalSettings?.taxes_enabled);
   const chargeTaxes = isTaxEnabled && docType === 'fiscal_invoice';
+  const taxConfig = useMemo(
+    () => buildTenantTaxConfig(currentTenant?.metadata, 'VE'),
+    [currentTenant?.metadata]
+  );
   const taxRate = isTaxEnabled && typeof fiscalSettings?.tax_rate === 'number'
     ? fiscalSettings.tax_rate / 100
     : (isTaxEnabled && typeof currentTenant?.metadata?.tax_rate === 'number' ? currentTenant.metadata.tax_rate / 100 : 0);
@@ -833,8 +867,33 @@ function CajaPageContent() {
     return ticketLines.reduce((acc, l) => acc + (l.item.base_price || 0) * l.quantity, 0);
   }, [ticketLines]);
 
-  const taxAmount = chargeTaxes ? Math.round(subtotal * taxRate * 100) / 100 : 0;
-  const total = subtotal + taxAmount;
+  const taxCalculation = useMemo(() => {
+    if (!chargeTaxes) {
+      return {
+        subtotal,
+        taxAmount: 0,
+        total: subtotal,
+        details: { taxRate: 0, taxName: 'EXENTO', surcharges: [] as Array<{ name: string; amount: number; rate: number }> },
+      };
+    }
+    const mixedBreakdownPreview = paymentMethod === 'mixed'
+      ? [
+          ...(mixedPayments.cash > 0 ? [{ method: 'cash', amount: mixedPayments.cash }] : []),
+          ...(mixedPayments.card > 0 ? [{ method: 'card', amount: mixedPayments.card }] : []),
+          ...(mixedPayments.transfer > 0 ? [{ method: 'transfer', amount: mixedPayments.transfer }] : []),
+          ...(mixedPayments.credit > 0 ? [{ method: 'credit', amount: mixedPayments.credit }] : []),
+        ]
+      : undefined;
+    return calculateTaxes(subtotal, taxConfig, paymentMethod, mixedBreakdownPreview);
+  }, [chargeTaxes, subtotal, taxConfig, paymentMethod, mixedPayments]);
+
+  const igtfAmount = useMemo(
+    () => taxCalculation.details.surcharges.reduce((sum, s) => sum + Number(s.amount || 0), 0),
+    [taxCalculation]
+  );
+  const ivaAmount = Math.max(0, Math.round((taxCalculation.taxAmount - igtfAmount) * 100) / 100);
+  const taxAmount = taxCalculation.taxAmount;
+  const total = taxCalculation.total;
 
   // Conversiones a Bolívares
   const currentRate = exchangeRate.rate || 36.5;
@@ -1127,6 +1186,11 @@ function CajaPageContent() {
           bank_account_number: activeBank?.account_number || activeBank?.phone || activeBank?.email || undefined,
         };
 
+        const idempotencyKey =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `pos-${currentTenant.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
         const result = await processSecureCheckout(
           cartPayload,
           customerId,
@@ -1134,7 +1198,7 @@ function CajaPageContent() {
           currentTenant.id,
           effectiveActor,
           'VE',
-          undefined,
+          idempotencyKey,
           chargeTaxes,
           paymentBreakdown,
           linkedAppointmentId || undefined,
@@ -1143,11 +1207,37 @@ function CajaPageContent() {
 
         if (!result.success) throw new Error(result.error);
 
+        // Actualizar stock local de ítems inmediatamente para prevenir cobros consecutivos sobre caché obsoleto
+        const qtyByItemId = new Map<string, number>();
+        for (const l of ticketLines) {
+          if (l.item?.id && l.item.type !== 'service') {
+            qtyByItemId.set(l.item.id, (qtyByItemId.get(l.item.id) || 0) + l.quantity);
+          }
+        }
+        if (qtyByItemId.size > 0) {
+          setItems((prev) =>
+            prev.map((it) => {
+              const dec = qtyByItemId.get(it.id);
+              if (!dec) return it;
+              const currentSt = Number(it.stock_quantity ?? it.stock ?? 0);
+              const nextSt = Math.max(0, currentSt - dec);
+              return { ...it, stock: nextSt, stock_quantity: nextSt };
+            })
+          );
+        }
+
+        const docMeta = ((result.document as any)?.metadata || {}) as Record<string, any>;
+        const serverTotal = Number(result.document?.total_amount ?? total);
+        const serverSubtotal = Number(result.document?.subtotal_amount ?? subtotal);
+        const serverIva = Number(docMeta?.tax_breakdown?.iva ?? ivaAmount);
+        const serverIgtf = Number(docMeta?.tax_breakdown?.igtf ?? igtfAmount);
+        const serverTotalVES = Number(docMeta?.total_local ?? serverTotal * currentRate);
+
         const docLabel = docType === 'fiscal_invoice' ? 'Factura Fiscal' : 'Orden de Entrega';
         toast({
           variant: 'success',
           title: `¡${docLabel} Generada!`,
-          description: `${result.document?.document_number || ''} por $${total.toFixed(2)} USD (Bs. ${totalVES.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) procesada correctamente.`,
+          description: `${result.document?.document_number || ''} por $${serverTotal.toFixed(2)} USD (Bs. ${serverTotalVES.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) procesada correctamente.`,
         });
 
         // Actualizar el estado de sesión de caja
@@ -1183,15 +1273,16 @@ function CajaPageContent() {
           loadPendingDentalOrders();
         }
 
-        // Generar datos para Comprobante Térmico y WhatsApp
+        // Generar datos para Comprobante Térmico y WhatsApp (incluye SNAT/2026/00093)
         const saleReceipt: SaleReceiptData = {
           documentNumber: result.document?.document_number || `DOC-${Date.now().toString().slice(-6)}`,
           docLabel: docLabel,
           docSubtype: docType,
           createdAt: new Date().toISOString(),
           customerName: selectedCustomerObj?.name || 'Cliente de Mostrador',
-          customerTaxId: selectedCustomerObj?.tax_id,
-          customerPhone: selectedCustomerObj?.phone,
+          customerTaxId: selectedCustomerObj?.tax_id || undefined,
+          customerAddress: selectedCustomerObj?.address || undefined,
+          customerPhone: selectedCustomerObj?.phone || undefined,
           companyName: currentTenant.name,
           companyTaxId: (currentTenant.metadata?.tax_id as string) || (currentTenant.metadata?.rif as string) || undefined,
           companyAddress: (currentTenant.metadata?.address as string) || undefined,
@@ -1202,10 +1293,12 @@ function CajaPageContent() {
             unitPrice: l.item.base_price || 0,
             total: (l.item.base_price || 0) * l.quantity,
           })),
-          subtotal: subtotal,
-          taxAmount: taxAmount,
-          total: total,
-          totalVES: totalVES,
+          subtotal: serverSubtotal,
+          taxAmount: serverIva,
+          taxLabel: taxCalculation.details.taxName ? `${taxCalculation.details.taxName} (${Math.round(taxRate * 100)}%)` : undefined,
+          igtfAmount: serverIgtf > 0 ? serverIgtf : undefined,
+          total: serverTotal,
+          totalVES: serverTotalVES,
           rate: currentRate,
           paymentMethod: paymentMethod,
           cashTenderedUSD: (paymentMethod === 'cash_usd' && numericCashUSD > 0) ? numericCashUSD : undefined,
@@ -1213,6 +1306,10 @@ function CajaPageContent() {
           changeDueUSD: (paymentMethod === 'cash_usd' && changeDueUSD > 0) ? changeDueUSD : undefined,
           changeDueVES: (paymentMethod === 'cash_ves' && changeDueVES > 0) ? changeDueVES : undefined,
           cashier: actor?.email?.split('@')[0] || session?.userEmail?.split('@')[0] || 'Cajero',
+          controlNumber: docMeta?.control_number || undefined,
+          issueTimestamp: docMeta?.issue_timestamp || undefined,
+          digitalHashSha256: docMeta?.digital_hash_sha256 || undefined,
+          statutoryNotice: docMeta?.statutory_notice || undefined,
         };
         setSaleReceiptData(saleReceipt);
         setIsReceiptModalOpen(true);
@@ -1587,8 +1684,9 @@ function CajaPageContent() {
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {filteredItems.map((item) => {
                   const stockVal = item.stock ?? item.stock_quantity ?? 0;
+                  const minStockThreshold = Number(item.metadata?.min_stock ?? 3);
                   const isOutOfStock = item.type === 'product' && stockVal <= 0;
-                  const isLowStock = item.type === 'product' && stockVal > 0 && stockVal <= 3;
+                  const isLowStock = item.type === 'product' && stockVal > 0 && stockVal <= minStockThreshold;
                   const priceUSD = Number(item.base_price || 0);
                   const priceVES = priceUSD * currentRate;
                   const itemImage = item.metadata?.image_url || (item as any).image_url;
@@ -2276,14 +2374,14 @@ function CajaPageContent() {
                     <div className="flex items-center justify-between pt-1 border-t border-border/50">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-slate-400 font-semibold">Cantidad:</span>
-                        <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5 border border-border">
+                        <div className="flex items-center bg-muted rounded-xl p-0.5 border border-border">
                           <button
                             type="button"
                             onClick={() => updateQuantity(line.item.id, -1)}
-                            className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-card text-foreground transition-all active:scale-90"
+                            className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-card text-foreground transition-all active:scale-90"
                             title="Restar 1 unidad"
                           >
-                            <Minus size={13} />
+                            <Minus size={14} />
                           </button>
                           <input
                             type="number"
@@ -2295,16 +2393,16 @@ function CajaPageContent() {
                               if (!isNaN(val)) setExactQuantity(line.item.id, val);
                             }}
                             onFocus={(e) => e.target.select()}
-                            className="w-10 text-center text-xs font-black text-foreground bg-transparent border-0 focus:outline-hidden focus:bg-background rounded-lg py-0.5"
+                            className="w-11 text-center text-xs font-black text-foreground bg-transparent border-0 focus:outline-hidden focus:bg-background rounded-lg py-1"
                             title="Escribe la cantidad exacta"
                           />
                           <button
                             type="button"
                             onClick={() => updateQuantity(line.item.id, 1)}
-                            className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-card text-foreground transition-all active:scale-90"
+                            className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-card text-foreground transition-all active:scale-90"
                             title="Sumar 1 unidad"
                           >
-                            <Plus size={13} />
+                            <Plus size={14} />
                           </button>
                         </div>
                       </div>
@@ -2326,21 +2424,28 @@ function CajaPageContent() {
           </div>
 
           {/* ─────────────────────────────────────────────────────────────
-              MÉTODOS DE PAGO VENEZOLANOS & INTERNACIONALES
+              MÉTODOS DE PAGO VENEZOLANOS & INTERNACIONALES (Agrupados)
              ───────────────────────────────────────────────────────────── */}
-          <div className="space-y-2 border-t border-border pt-3">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-              Forma de Pago
-            </label>
+          <div className="space-y-2.5 border-t border-border pt-3">
+            <div className="flex items-center justify-between">
+              <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                Efectivo y Digital
+              </label>
+              {igtfAmount > 0 && (
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-warning-50 text-warning border border-amber-500/20">
+                  +3% IGTF activo
+                </span>
+              )}
+            </div>
 
             <div className="grid grid-cols-4 gap-1.5 text-xs">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('cash_usd')}
-                className={`py-2 rounded-xl font-bold transition-all flex flex-col items-center gap-1 btn-haptic ${
+                className={`min-h-[42px] py-2 rounded-xl font-bold transition-all flex flex-col items-center justify-center gap-0.5 btn-haptic ${
                   paymentMethod === 'cash_usd'
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
                 <Coins size={14} />
@@ -2350,10 +2455,10 @@ function CajaPageContent() {
               <button
                 type="button"
                 onClick={() => setPaymentMethod('cash_ves')}
-                className={`py-2 rounded-xl font-bold transition-all flex flex-col items-center gap-1 btn-haptic ${
+                className={`min-h-[42px] py-2 rounded-xl font-bold transition-all flex flex-col items-center justify-center gap-0.5 btn-haptic ${
                   paymentMethod === 'cash_ves'
                     ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
                 <Coins size={14} />
@@ -2362,91 +2467,94 @@ function CajaPageContent() {
 
               <button
                 type="button"
-                onClick={() => setPaymentMethod('pago_movil')}
-                className={`py-2 rounded-xl font-bold transition-all flex flex-col items-center gap-1 btn-haptic ${
-                  paymentMethod === 'pago_movil'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                onClick={() => setPaymentMethod('zelle')}
+                className={`min-h-[42px] py-2 rounded-xl font-bold transition-all flex flex-col items-center justify-center gap-0.5 btn-haptic ${
+                  paymentMethod === 'zelle'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
                 <Smartphone size={14} />
+                <span>Zelle ($)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('binance')}
+                className={`min-h-[42px] py-2 rounded-xl font-bold transition-all flex flex-col items-center justify-center gap-0.5 btn-haptic ${
+                  paymentMethod === 'binance'
+                    ? 'bg-yellow-500 text-slate-950 shadow-xs'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Coins size={14} />
+                <span>Binance</span>
+              </button>
+            </div>
+
+            <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block pt-0.5">
+              Banco, Mixto y Crédito
+            </label>
+
+            <div className="grid grid-cols-5 gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('pago_movil')}
+                className={`min-h-[40px] py-1.5 px-1 rounded-xl font-bold transition-all text-center btn-haptic ${
+                  paymentMethod === 'pago_movil'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
+                }`}
+              >
                 <span>Pago Móvil</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setPaymentMethod('card')}
-                className={`py-2 rounded-xl font-bold transition-all flex flex-col items-center gap-1 btn-haptic ${
+                className={`min-h-[40px] py-1.5 px-1 rounded-xl font-bold transition-all text-center btn-haptic ${
                   paymentMethod === 'card'
                     ? 'bg-slate-800 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <CreditCard size={14} />
                 <span>Tarjeta</span>
               </button>
-            </div>
 
-            {/* Fila Secundaria de Métodos */}
-            <div className="grid grid-cols-5 gap-1 text-[11px]">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('transfer')}
-                className={`py-1.5 rounded-xl font-bold transition-all text-center btn-haptic ${
+                className={`min-h-[40px] py-1.5 px-1 rounded-xl font-bold transition-all text-center btn-haptic ${
                   paymentMethod === 'transfer'
                     ? 'bg-cyan-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <span>🏦 Transf.</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('zelle')}
-                className={`py-1.5 rounded-xl font-bold transition-all text-center btn-haptic ${
-                  paymentMethod === 'zelle'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
-                }`}
-              >
-                <span>📱 Zelle ($)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('binance')}
-                className={`py-1.5 rounded-xl font-bold transition-all text-center btn-haptic ${
-                  paymentMethod === 'binance'
-                    ? 'bg-yellow-500 text-slate-950 shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
-                }`}
-              >
-                <span>🟡 Binance</span>
+                <span>Transf.</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setPaymentMethod('mixed')}
-                className={`py-1.5 rounded-xl font-bold transition-all text-center btn-haptic ${
+                className={`min-h-[40px] py-1.5 px-1 rounded-xl font-bold transition-all text-center btn-haptic ${
                   paymentMethod === 'mixed'
                     ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <span>🔄 Mixto</span>
+                <span>Mixto</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setPaymentMethod('credit')}
-                className={`py-1.5 rounded-xl font-bold transition-all text-center btn-haptic ${
+                className={`min-h-[40px] py-1.5 px-1 rounded-xl font-bold transition-all text-center btn-haptic ${
                   paymentMethod === 'credit'
                     ? 'bg-rose-700 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-foreground'
+                    : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <span>⏳ Crédito</span>
+                <span>Crédito</span>
               </button>
             </div>
 
@@ -2877,12 +2985,22 @@ function CajaPageContent() {
               </div>
 
               {chargeTaxes ? (
-                <div className="flex justify-between text-indigo-600 dark:text-indigo-400 font-bold">
-                  <span>IVA (16% Fiscal):</span>
-                  <span className="font-mono">
-                    +${taxAmount.toFixed(2)} (+Bs. {taxAmountVES.toLocaleString('es-VE', { minimumFractionDigits: 2 })})
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between text-indigo-600 dark:text-indigo-400 font-bold">
+                    <span>IVA ({Math.round(taxRate * 100)}% Fiscal):</span>
+                    <span className="font-mono">
+                      +${ivaAmount.toFixed(2)} (+Bs. {(ivaAmount * currentRate).toLocaleString('es-VE', { minimumFractionDigits: 2 })})
+                    </span>
+                  </div>
+                  {igtfAmount > 0 && (
+                    <div className="flex justify-between text-amber-600 dark:text-amber-400 font-bold">
+                      <span>IGTF (3% Divisas):</span>
+                      <span className="font-mono">
+                        +${igtfAmount.toFixed(2)} (+Bs. {(igtfAmount * currentRate).toLocaleString('es-VE', { minimumFractionDigits: 2 })})
+                      </span>
+                    </div>
+                  )}
+                </>
               ) : (
                 <div className="flex justify-between text-slate-400 text-[11px]">
                   <span>Modalidad:</span>
@@ -3340,17 +3458,53 @@ function CajaPageContent() {
           {/* Resumen y Totales */}
           {ticketLines.length > 0 && (
             <div className="pt-2 border-t border-border space-y-2">
-              <div className="flex justify-between text-xs text-slate-500">
+              {/* Selector Móvil de Modalidad Fiscal / Entrega */}
+              {isTaxEnabled && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-muted rounded-xl border border-border">
+                  <button
+                    type="button"
+                    onClick={() => setDocType('delivery_order')}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-all ${
+                      docType === 'delivery_order'
+                        ? 'bg-card text-foreground shadow-2xs'
+                        : 'text-muted-foreground'
+                    }`}
+                  >
+                    Orden de Entrega
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDocType('fiscal_invoice')}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-all ${
+                      docType === 'fiscal_invoice'
+                        ? 'bg-primary text-primary-foreground shadow-2xs'
+                        : 'text-muted-foreground'
+                    }`}
+                  >
+                    Factura Fiscal (IVA)
+                  </button>
+                </div>
+              )}
+
+              <div className="flex justify-between text-xs text-muted-foreground">
                 <span>Subtotal:</span>
                 <span className="font-mono font-bold text-foreground">
                   ${subtotal.toFixed(2)} (Bs. {subtotalVES.toLocaleString('es-VE', { minimumFractionDigits: 2 })})
                 </span>
               </div>
               {chargeTaxes && (
-                <div className="flex justify-between text-xs text-indigo-600 font-bold">
-                  <span>IVA (16%):</span>
-                  <span className="font-mono">+${taxAmount.toFixed(2)}</span>
-                </div>
+                <>
+                  <div className="flex justify-between text-xs text-indigo-600 dark:text-indigo-400 font-bold">
+                    <span>IVA ({Math.round(taxRate * 100)}%):</span>
+                    <span className="font-mono">+${ivaAmount.toFixed(2)}</span>
+                  </div>
+                  {igtfAmount > 0 && (
+                    <div className="flex justify-between text-xs text-amber-600 dark:text-amber-400 font-bold">
+                      <span>IGTF (3% Divisas):</span>
+                      <span className="font-mono">+${igtfAmount.toFixed(2)}</span>
+                    </div>
+                  )}
+                </>
               )}
               <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center justify-between">
                 <div>
@@ -3416,12 +3570,12 @@ function CajaPageContent() {
                 </div>
               )}
 
-              {/* Botones de acción */}
-              <div className="flex gap-2 pt-1">
+              {/* Botones de acción (Paridad Desktop↔Móvil con Cotización) */}
+              <div className="grid grid-cols-3 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={clearCart}
-                  className="px-3 py-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 font-bold text-xs transition-colors flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
                   title="Vaciar ticket"
                 >
                   <Trash2 size={14} />
@@ -3434,7 +3588,7 @@ function CajaPageContent() {
                     holdCurrentTicket();
                     setIsMobileTicketOpen(false);
                   }}
-                  className="px-3 py-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 font-bold text-xs transition-colors flex items-center gap-1.5 btn-haptic"
+                  className="min-h-[44px] px-3 py-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 btn-haptic"
                   title="Pausar ticket en espera"
                 >
                   <Pause size={14} />
@@ -3443,22 +3597,36 @@ function CajaPageContent() {
 
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={() => {
                     setIsMobileTicketOpen(false);
-                    if (!cashTenderedUSD || Number(cashTenderedUSD) === 0) {
-                      setCashTenderedUSD(total > 0 ? total.toFixed(2) : '');
-                    }
-                    if (!cashTenderedVES || Number(cashTenderedVES) === 0) {
-                      setCashTenderedVES(totalVES > 0 ? totalVES.toFixed(2) : '');
-                    }
-                    setIsFastTenderOpen(true);
+                    handleCharge('draft');
                   }}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm transition-all shadow-md flex items-center justify-center gap-2 btn-haptic"
+                  className="min-h-[44px] px-3 py-2 rounded-2xl border border-border bg-muted text-foreground hover:bg-card font-bold text-xs transition-colors flex items-center justify-center gap-1.5 btn-haptic"
+                  title="Guardar como presupuesto o cotización"
                 >
-                  <CreditCard size={16} />
-                  <span>IR A COBRAR (${total.toFixed(2)}) ➔</span>
+                  <FileText size={14} />
+                  <span>Cotizar</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileTicketOpen(false);
+                  if (!cashTenderedUSD || Number(cashTenderedUSD) === 0) {
+                    setCashTenderedUSD(total > 0 ? total.toFixed(2) : '');
+                  }
+                  if (!cashTenderedVES || Number(cashTenderedVES) === 0) {
+                    setCashTenderedVES(totalVES > 0 ? totalVES.toFixed(2) : '');
+                  }
+                  setIsFastTenderOpen(true);
+                }}
+                className="w-full min-h-[48px] py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm transition-all shadow-md flex items-center justify-center gap-2 btn-haptic"
+              >
+                <CreditCard size={16} />
+                <span>IR A COBRAR (${total.toFixed(2)}) ➔</span>
+              </button>
             </div>
           )}
         </div>

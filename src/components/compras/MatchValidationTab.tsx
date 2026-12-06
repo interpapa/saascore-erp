@@ -223,8 +223,30 @@ export function MatchValidationTab({ purchaseOrders, tenantId, onRefresh }: Matc
                   </div>
                 </div>
 
+                {/* Comparador Visual 3 Columnas */}
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-xl bg-muted/60 border border-border">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground block">Orden (PO)</span>
+                    <span className="font-mono font-black text-xs text-foreground">
+                      ${Number(purchaseOrders.find((p) => p.id === selectedPoId)?.total_amount || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-muted/60 border border-border">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground block">Almacén</span>
+                    <span className="font-mono font-black text-xs text-foreground">
+                      ${Number(goodsReceiptAmt || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className={`p-2.5 rounded-xl border ${matchResult.matched ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground block">Factura</span>
+                    <span className="font-mono font-black text-xs text-foreground">
+                      ${Number(billAmt || 0).toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+
                 <div className="space-y-2 text-xs">
-                  <div className="p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-border text-slate-600 dark:text-slate-300 font-medium">
+                  <div className="p-3 bg-muted/40 rounded-xl border border-border text-foreground font-medium">
                     {matchResult.statusMessage}
                   </div>
                 </div>
