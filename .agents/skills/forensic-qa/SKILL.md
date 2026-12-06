@@ -1,6 +1,6 @@
 ---
 name: forensic-qa
-description: Protocolo y procedimientos forenses de aseguramiento de calidad (QA) para Rendo ERP. Ejecución de las 17 suites maestras (npm run test:runner), verificación de build de producción (npm run build), auditoría Anti-IDOR, blindaje de esquemas aditivos y chequeo de sincronización de contexto vivo.
+description: Protocolo QA de Rendo ERP: 20 suites (npm run test:runner), sandbox, build, Anti-IDOR, esquemas aditivos y contexto vivo.
 ---
 
 # 🛡️ Skill: Protocolo Forense de Pruebas & Blindaje (Rendo ERP QA)

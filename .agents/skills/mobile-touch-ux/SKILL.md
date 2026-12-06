@@ -1,6 +1,6 @@
 ---
 name: mobile-touch-ux
-description: Guía y directrices de diseño táctil móvil para Rendo ERP. Patrones de Bottom Sheets (MobileBottomSheet), botones hápticos (btn-haptic), zonas táctiles con pulgar, teclados numéricos en Caja POS y adaptación responsiva móvil vs escritorio.
+description: Diseño táctil móvil Rendo ERP: MobileBottomSheet, btn-haptic, áreas >=44px, teclados POS y paridad móvil/PC.
 ---
 
 # 📱 Skill: Patrones de Diseño Móvil Táctil (Rendo ERP UX)

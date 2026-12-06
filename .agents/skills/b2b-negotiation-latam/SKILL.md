@@ -1,6 +1,6 @@
 ---
 name: b2b-negotiation-latam
-description: Estrategia de negociación B2B, pricing adaptado a mercados emergentes (Venezuela/LATAM), superación de objeciones duras (rechazo al pago mensual), análisis de costes reales de servidor y protocolo de contención de crisis y caídas de servicio.
+description: Negociación B2B en Venezuela/LATAM, ofertas anuales anti-renta mensual, costos de servidor y contención de crisis.
 ---
 
 # 💼 Skill: Negociación B2B, Pricing Realista & Contención de Crisis (Mercados Emergentes)

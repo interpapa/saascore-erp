@@ -1,6 +1,6 @@
 ---
 name: latam-fiscal
-description: Reglas de localización tributaria y matemática bimoneda ($ USD y Bs VES) de Rendo ERP. Cubre SENIAT (Venezuela), DIAN (Colombia), SAT (México), exenciones del sector salud, IGTF (3%) y cálculo de cambio oficial con tasa BCV y Decimal.js.
+description: Reglas fiscales LATAM (SENIAT/DIAN/SAT), IVA, exenciones clínicas, IGTF 3% y bimoneda USD/VES BCV con Decimal.js.
 ---
 
 # ⚖️ Skill: Localización Fiscal LATAM & Matemáticas Bimoneda (Rendo ERP)

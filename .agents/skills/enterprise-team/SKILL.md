@@ -1,6 +1,6 @@
 ---
 name: enterprise-team
-description: Protocolo corporativo de orquestación multi-agente para proyectos de software. Coordina 6 Squads especializados (Estrategia, Salud & Negocio, Ingeniería, Seguridad & Calidad, Crecimiento/Partners, y Confiabilidad SRE & Telemetría) inspirados en SAP, Datadog y Odoo con compuerta de dos vías, telemetría activa y optimización radical de tokens.
+description: Orquestación multi-agente de Rendo ERP con 6 Squads especializados y compuertas de verificación.
 ---
 
 # 🏢 Protocolo Corporativo: Enjambre Multi-Agente Rendo ERP (Estándar SAP, Odoo & Datadog)

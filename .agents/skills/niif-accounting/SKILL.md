@@ -1,6 +1,6 @@
 ---
 name: niif-accounting
-description: Motor y reglas de contabilidad internacional NIIF y partida doble en Rendo ERP. Plan de cuentas estandarizado (1 Activo, 2 Pasivo, 3 Patrimonio, 4 Ingreso, 5 Costo, 6 Gasto), generación automática de asientos en journal_entries y conciliación de caja POS.
+description: Contabilidad NIIF y partida doble (PUC 1–6), asientos en journal_entries/fallback y conciliación POS.
 ---
 
 # 📊 Skill: Motor Contable NIIF & Partida Doble (Rendo ERP)

@@ -1,6 +1,6 @@
 ---
 name: clinical-governance
-description: Reglas y estándares clínicos de Rendo ERP. Cubre odontograma FDI (11-48 y 51-85), fórmulas fisiológicas (PAM, IMC OMS, edad pediátrica), clasificación CIE-10 y aislamiento de expedientes médicos por especialidad en entities.metadata.specialties_state.
+description: Estándares clínicos Rendo ERP: odontograma FDI, fórmulas PAM/IMC, CIE-10 y aislamiento por especialidad en metadata.
 ---
 
 # 🩺 Skill: Gobernanza Clínica & Estándares Médicos (Rendo ERP)

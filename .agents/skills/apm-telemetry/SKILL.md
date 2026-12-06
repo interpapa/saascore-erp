@@ -1,6 +1,6 @@
 ---
 name: apm-telemetry
-description: Monitoreo de rendimiento, medición de latencia de conexiones PostgreSQL y Server Actions, health checks, detección de cold-starts y prevención de degradación en Rendo ERP.
+description: Monitoreo APM, latencia PostgreSQL/Server Actions, health checks y cold-starts en Rendo ERP.
 ---
 
 # ⚡ Skill: Telemetría APM, Métricas de Conexión y Salud de Producción
