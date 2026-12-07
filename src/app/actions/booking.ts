@@ -11,6 +11,7 @@ import { ActionActor } from './entities';
 import { normalizeHexColor } from '@/lib/theme/colorUtils';
 import { matchesEmployeeService } from '@/lib/services/serviceMatching';
 import { writeAuditLog } from '@/lib/core/auditLogger';
+import { findBestPatientMatch, normalizeTaxId } from '@/lib/core/patientIdentity';
 
 export interface BookingTraceStep {
   step: string;
@@ -48,6 +49,7 @@ const bookingSchema = z.object({
   firstName: z.string().min(2, 'El nombre debe tener al menos 2 letras').max(50).trim(),
   lastName: z.string().max(50).trim().optional().or(z.literal('')),
   phone: z.string().max(30).trim().optional().or(z.literal('')),
+  taxId: z.string().max(30).trim().optional().or(z.literal('')),
   durationMinutes: z.union([z.number(), z.string().transform(v => Number(v) || 60)]).optional(),
   timezoneOffset: z.string().optional(),
   price: z.union([z.number(), z.string().transform(v => Number(v) || 0)]).optional(),
@@ -258,26 +260,42 @@ export async function processBookingAction(formData: unknown) {
       });
     };
 
-    // 1. Unificación y Creación de Contacto del Alumno/Paciente (Estilo Odoo res.partner)
+    // 1. Unificación y Creación de Contacto del Alumno/Paciente (Deduplicación inteligente)
     let entityClientId: string | null = null;
+    let matchedClientName: string | null = null;
     try {
-      let query = supabaseAdmin
+      const { data: tenantCustomers } = await supabaseAdmin
         .from('entities')
-        .select('id')
+        .select('id, name, phone, tax_id, metadata')
         .eq('tenant_id', cleanData.tenantId)
-        .eq('type', 'customer');
+        .in('type', ['customer', 'patient'])
+        .is('deleted_at', null)
+        .limit(1000);
 
-      if (cleanData.phone) {
-        query = query.eq('phone', cleanData.phone);
-      } else {
-        query = query.ilike('name', fullName);
-      }
+      const bestMatch = findBestPatientMatch(tenantCustomers || [], {
+        taxId: cleanData.taxId,
+        phone: cleanData.phone,
+        name: fullName,
+      });
 
-      const { data: existingClient } = await query.limit(1).maybeSingle();
-
-      if (existingClient?.id) {
-        entityClientId = existingClient.id;
-        addTrace('customer_entity', 'Búsqueda de ficha de paciente', 'ok', `Ficha existente vinculada (ID: ${entityClientId})`);
+      if (bestMatch?.entity?.id) {
+        entityClientId = bestMatch.entity.id;
+        matchedClientName = bestMatch.entity.name || fullName;
+        // Si no tenía cédula guardada y ahora la suministró, completarla sin sobrescribir nombre maestro
+        const normalizedIncomingTax = normalizeTaxId(cleanData.taxId);
+        if (normalizedIncomingTax && !bestMatch.entity.tax_id) {
+          await supabaseAdmin
+            .from('entities')
+            .update({ tax_id: cleanData.taxId!.trim().toUpperCase() })
+            .eq('id', entityClientId)
+            .eq('tenant_id', cleanData.tenantId);
+        }
+        addTrace(
+          'customer_entity',
+          'Búsqueda de ficha de paciente',
+          'ok',
+          `Ficha existente vinculada por ${bestMatch.matchBy} (ID: ${entityClientId})`
+        );
       } else {
         const { data: newClient } = await supabaseAdmin
           .from('entities')
@@ -286,6 +304,7 @@ export async function processBookingAction(formData: unknown) {
             type: 'customer',
             name: fullName,
             phone: cleanData.phone || null,
+            tax_id: cleanData.taxId ? cleanData.taxId.trim().toUpperCase() : null,
             status: 'active',
             metadata: { source: 'public_booking' },
           })
@@ -553,10 +572,11 @@ export async function processBookingAction(formData: unknown) {
 
     // INSERCIÓN REAL EN LA BASE DE DATOS
     let createdApptId: string = crypto.randomUUID();
-    // Título principal siempre es el nombre del paciente
+    // Título principal siempre es el nombre maestro del paciente si fue vinculado
+    const canonicalPatientName = matchedClientName || fullName;
     const apptTitle = isGroupClass
-      ? (isSportsService ? `🎾 Clase Grupal (${initialAttendees?.length || 1}/${maxCapacity}) - ${fullName}` : `Sesión Grupal (${initialAttendees?.length || 1}/${maxCapacity}) - ${fullName}`)
-      : fullName;
+      ? (isSportsService ? `🎾 Clase Grupal (${initialAttendees?.length || 1}/${maxCapacity}) - ${canonicalPatientName}` : `Sesión Grupal (${initialAttendees?.length || 1}/${maxCapacity}) - ${canonicalPatientName}`)
+      : canonicalPatientName;
 
     const { data: insertedAppt, error } = await supabaseAdmin
       .from('appointments')
@@ -566,12 +586,14 @@ export async function processBookingAction(formData: unknown) {
         client_id: entityClientId,
         employee_id: finalBarberId,
         title: apptTitle,
-        client_name: fullName,
+        client_name: canonicalPatientName,
         service_name: cleanData.serviceName || 'Consulta General',
         description: cleanData.serviceName ? `Procedimiento: ${cleanData.serviceName}` : 'Consulta General',
         price: cleanData.price || 0,
         metadata: { 
-          client_name: fullName, 
+          client_name: canonicalPatientName,
+          booking_alias_name: matchedClientName && matchedClientName !== fullName ? fullName : undefined,
+          client_tax_id: cleanData.taxId ? cleanData.taxId.trim().toUpperCase() : undefined,
           client_phone: cleanData.phone || undefined,
           employee_name: finalBarberName,
           entity_id: entityClientId,

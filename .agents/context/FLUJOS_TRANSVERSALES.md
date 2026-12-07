@@ -98,3 +98,15 @@ sequenceDiagram
    - `produceBatchAction` y `saveDentalEvolutionAction` aplican AVCO/Kardex y asientos NIC 2 (`1.1.03.05`/`5.1.03` y `5.1.02`/`1.1.03.03`).
 3. **Analítica BI (`/estadisticas` via `src/app/actions/analytics.ts`):**
    - `getAnalyticsDashboardAction` ejecuta consultas paginadas en servidor con cortes horarios `America/Caracas`, excluye pseudo-documentos (`journal_entry`, `whatsapp_log`, `payroll_slip`, `petty_cash_expense`, `is_debt_payment`), convierte montos `VES -> USD`, calcula COGS histórico sobre `unit_cost` congelado y enlaza `getAccountingWorkspaceAction` para mostrar la utilidad neta NIIF exacta del período.
+
+---
+
+## 7. Flujo Clínico Unificado: Reservas ➔ Agenda ➔ Expediente 4 Tabs ➔ Escriba IA ➔ Caja POS
+
+1. **Deduplicación e Identidad Única (`patientIdentity.ts` + `booking.ts` + `entities.ts`):**
+   - `processBookingAction` y `createEntityAction` normalizan Cédula (`normalizeTaxId`), últimos 10 dígitos de teléfono (`normalizePhoneLast10`) y nombre sin tildes (`normalizePersonName`) para vincular el mismo `entity_id` y evitar fichas duplicadas. `mergeDuplicateEntitiesAction` permite unificar fichas repetidas reasignando citas, documentos, evoluciones y adjuntos.
+2. **Sala de Espera ➔ Confirmación ➔ Expediente de 4 Tabs (`/clinica` y `/ginecologia`):**
+   - Las citas del día (hora local `America/Caracas`) enlazan por `appt.client_id` o abren `PatientLinkConfirmModal`. Al cambiar de paciente se limpian estrictamente borradores SOAP, vitales y servicios en curso.
+   - El expediente unificado presenta 4 pestañas (`UnifiedTimelineTab` con filtros de fecha/especialidad/búsqueda, `Ficha Permanente`, `PatientMediaGalleryTab` organizada por fecha/categoría, y `Órdenes Kanban y Cobros`).
+3. **Escriba IA MVP & Cierre Operativo (`/api/ai/gineco-scribe` + Caja POS + Impresión Carta):**
+   - En `/ginecologia` (con módulo `ai_scribe`), `GinecoVoiceScribeBar` graba audio efímero, lo estructura en JSON validado (`GinecoScribeOutputSchema`) y sugiere servicios del catálogo real para enviar órdenes (`ORD-GIN-*` y `QX-*`) a Caja POS, marcando la cita como `completed` e imprimiendo récipes/informes en formato Carta mediante `printElementAsLetter` sin alterar el ticket térmico `80mm` (`ReceiptModal`).

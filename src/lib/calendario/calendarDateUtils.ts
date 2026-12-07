@@ -242,3 +242,17 @@ export function isTimeWithinWorkingHours(
     error: `El horario (${timeStr} - ${Math.floor(reqEndMins/60).toString().padStart(2, '0')}:${(reqEndMins%60).toString().padStart(2, '0')}) está fuera de la jornada del profesional para los ${dayLabel} (${summary}).`
   };
 }
+
+/**
+ * Devuelve la fecha local en formato YYYY-MM-DD garantizada en la zona horaria del negocio (America/Caracas).
+ */
+export function getLocalDateStringCaracas(
+  dateInput: Date | string = new Date(),
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE
+): string {
+  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) {
+    return new Date().toLocaleDateString('en-CA', { timeZone });
+  }
+  return d.toLocaleDateString('en-CA', { timeZone });
+}

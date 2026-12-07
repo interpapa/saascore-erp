@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import { X, Printer, FileText, Calendar, CheckSquare, Send, Copy, Sparkles, Building2 } from 'lucide-react';
 import { calculateMaternityLeave } from '@/lib/ginecologia/biometryCalculators';
 import { LAB_ORDER_PROFILES } from '@/lib/ginecologia/clinicalConstants';
@@ -63,13 +64,14 @@ export function GinecoDocumentsModal({
 
   const currentProfile = LAB_ORDER_PROFILES.find((p) => p.id === selectedProfileId) || LAB_ORDER_PROFILES[0];
 
+  const printSheetRef = useRef<HTMLDivElement>(null);
   const handlePrint = () => {
-    window.print();
+    printElementAsLetter(printSheetRef.current, `Documento Clínico - ${patientName}`);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div ref={printSheetRef} className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Cabecera */}
         <div className="px-6 py-4 border-b border-border bg-gradient-to-r from-indigo-500/10 via-purple-500/5 to-transparent flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -108,7 +110,7 @@ export function GinecoDocumentsModal({
         </div>
 
         {/* Selector de Plantilla Himego */}
-        <div className="px-6 pt-3 border-b border-border bg-slate-50 dark:bg-slate-900/50 flex gap-2 overflow-x-auto">
+        <div className="px-6 pt-3 border-b border-border bg-slate-50 dark:bg-slate-900/50 flex gap-2 overflow-x-auto print:hidden">
           {[
             { key: 'reposo', label: '1. Reposo Prenatal/Posnatal (LOTTT)' },
             { key: 'constancia', label: '2. Constancia de Control' },

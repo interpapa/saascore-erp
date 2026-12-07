@@ -81,7 +81,18 @@ export function ReceiptModal({ isOpen, onClose, saleData }: ReceiptModalProps) {
   if (!isOpen || !saleData) return null;
 
   const handlePrint = () => {
-    window.print();
+    if (typeof document !== 'undefined') {
+      document.body.setAttribute('data-print-mode', 'ticket');
+      const cleanup = () => {
+        document.body.removeAttribute('data-print-mode');
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
+      window.print();
+      setTimeout(cleanup, 1500);
+    } else {
+      window.print();
+    }
   };
 
   const handleEscPosDirectPrint = async () => {

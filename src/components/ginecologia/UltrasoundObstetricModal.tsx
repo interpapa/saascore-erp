@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import { X, Printer, Save, Baby, Heart, Layers, Activity, Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
 import {
   calculateEllipsoidVolume,
@@ -172,6 +173,8 @@ export function UltrasoundObstetricModal({
     return evaluateAmnioticFluid(report.amnioticFluidIlaMm);
   }, [report.amnioticFluidIlaMm]);
 
+  const printSheetRef = useRef<HTMLDivElement>(null);
+
   if (!isOpen) return null;
 
   const handleSave = () => {
@@ -190,7 +193,7 @@ export function UltrasoundObstetricModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div ref={printSheetRef} className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Cabecera con selector de Trimestre estilo Himego */}
         <div className="px-6 py-4 border-b border-border bg-gradient-to-r from-blue-500/10 via-pink-500/5 to-transparent flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -225,9 +228,9 @@ export function UltrasoundObstetricModal({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 print:hidden">
             <button
-              onClick={() => window.print()}
+              onClick={() => printElementAsLetter(printSheetRef.current, `Ecografía Obstétrica - ${patientName}`)}
               type="button"
               className="p-2 rounded-xl text-slate-500 hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >

@@ -43,6 +43,7 @@ export interface GinecoEncounterPayload {
   doctorCommissionPercent?: number;
 
   // Signos vitales maternos / triaje
+  appointmentId?: string;
   vitals?: {
     bloodPressure?: string;
     heartRate?: number;
@@ -188,19 +189,31 @@ export async function getGinecoPatientRecordAction(
       patologiasCronicas: meta.conditions || meta.medical_profile?.chronicConditions || '',
     };
 
-    // 2. Obtener consultas ginecológicas previas desde entity_records y entities.metadata
+    // 2. Obtener consultas, ecos, exámenes, laboratorios y cirugías desde entity_records y entities.metadata
     const metaEncounters = Array.isArray(meta.gineco_encounters) ? meta.gineco_encounters : [];
+    const medGinecoEncounters = Array.isArray(meta.clinical_encounters)
+      ? meta.clinical_encounters.filter((e: any) => e?.specialtyId === 'med_ginecologia')
+      : [];
     const { data: records } = await supabaseAdmin
       .from('entity_records')
       .select('id, record_type, title, body, metadata, created_at')
       .eq('entity_id', patientId)
       .eq('tenant_id', tenantId)
-      .in('record_type', ['gineco_encounter', 'clinical_encounter'])
+      .in('record_type', [
+        'gineco_encounter',
+        'clinical_encounter',
+        'gineco_ultrasound',
+        'gineco_exams',
+        'gineco_lab',
+        'gineco_surgery',
+      ])
+      .is('deleted_at', null)
       .order('created_at', { ascending: false })
-      .limit(30);
+      .limit(100);
 
     const dbEncounters = (records || []).map((r: any) => ({
       id: r.id,
+      recordType: r.record_type,
       title: r.title,
       content: r.body || r.content || '',
       createdAt: r.created_at,
@@ -209,14 +222,15 @@ export async function getGinecoPatientRecordAction(
 
     // Fusionar y desduplicar por ID
     const encounterMap = new Map<string, any>();
-    for (const e of [...metaEncounters, ...dbEncounters]) {
+    for (const e of [...metaEncounters, ...medGinecoEncounters, ...dbEncounters]) {
       if (e && (e.id || e._id)) {
         const id = String(e.id || e._id);
         if (!encounterMap.has(id)) {
           encounterMap.set(id, {
             id,
-            title: e.title || 'Consulta Médica',
-            content: e.content || e.body || '',
+            recordType: e.recordType || e.record_type || 'gineco_encounter',
+            title: e.title || e.chiefComplaint || 'Consulta Médica',
+            content: e.content || e.body || e.soap?.assessment || '',
             createdAt: e.createdAt || e.created_at || new Date().toISOString(),
             metadata: e.metadata || e,
           });
@@ -346,6 +360,16 @@ export async function saveGinecoEncounterAction(
 
     if (updErr) {
       return { success: false, error: updErr.message };
+    }
+
+    if (payload.appointmentId && isValidUUID(payload.appointmentId)) {
+      try {
+        await supabaseAdmin
+          .from('appointments')
+          .update({ status: 'completed' })
+          .eq('id', payload.appointmentId)
+          .eq('tenant_id', tenantId);
+      } catch {}
     }
 
     // 2. Insertar también en entity_records como tabla relacional
@@ -810,7 +834,9 @@ export async function saveGinecoSurgeryRecordAction(
   payload: {
     patientId: string;
     patientName: string;
+    doctorId?: string;
     doctorName: string;
+    doctorCommissionPercent?: number;
     surgeryData: Record<string, any>;
     dispatchToPOS?: boolean;
   },
@@ -868,19 +894,36 @@ export async function saveGinecoSurgeryRecordAction(
           status: 'draft',
           metadata: {
             source: 'ginecologia_surgery',
+            payment_status: 'pending_cashier',
             specialty_name: 'Ginecología Quirúrgica',
+            doctor_id: payload.doctorId,
             doctor_name: payload.doctorName,
+            doctor_commission_percent: payload.doctorCommissionPercent || 0,
             patient_name: payload.patientName,
             procedure_name: payload.surgeryData.procedureName,
             clinic_name: payload.surgeryData.clinicName,
+            items: [
+              {
+                id: payload.surgeryData.procedureId,
+                procedureName: payload.surgeryData.procedureName,
+                name: payload.surgeryData.procedureName,
+                cost: Number(payload.surgeryData.totalPackagePriceUSD || 0),
+                price: Number(payload.surgeryData.totalPackagePriceUSD || 0),
+                quantity: 1,
+              },
+            ],
             cart_lines: [
               {
                 id: payload.surgeryData.procedureId,
                 name: payload.surgeryData.procedureName,
                 price: payload.surgeryData.totalPackagePriceUSD,
+                unitPrice: payload.surgeryData.totalPackagePriceUSD,
                 quantity: 1,
                 total: payload.surgeryData.totalPackagePriceUSD,
                 category: 'Cirugía / Pabellón',
+                doctorCommissionPercent: payload.doctorCommissionPercent || 0,
+                doctorId: payload.doctorId,
+                doctorName: payload.doctorName,
               },
             ],
             surgical_fee_breakdown: {

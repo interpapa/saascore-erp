@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import { X, Printer, Save, FlaskConical, AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
 
 export interface GinecoLabRecord {
@@ -66,37 +67,43 @@ export function GinecoLabPanelModal({
   doctorName,
   onSaveLab,
 }: Props) {
-  const [lab, setLab] = useState<GinecoLabRecord>({
+  const printSheetRef = useRef<HTMLDivElement>(null);
+  const buildEmptyLab = (): GinecoLabRecord => ({
     date: new Date().toISOString().split('T')[0],
     patientId,
     patientName,
     doctorName,
-    hemoglobin: 12.4,
-    hematocrit: 37.2,
-    platelets: 245000,
-    glycemia: 88,
-    creatinine: 0.75,
-    urea: 24,
-    uricAcid: 3.8,
-    cholesterolTotal: 185,
-    cholesterolHdl: 52,
-    cholesterolLdl: 110,
-    cholesterolVldl: 23,
-    triglycerides: 115,
-    tgo: 22,
-    tgp: 20,
-    tsh: 1.85,
-    t4Free: 1.15,
-    tpSeconds: 12.2,
-    tptSeconds: 28.5,
+    hemoglobin: '',
+    hematocrit: '',
+    platelets: '',
+    glycemia: '',
+    creatinine: '',
+    urea: '',
+    uricAcid: '',
+    cholesterolTotal: '',
+    cholesterolHdl: '',
+    cholesterolLdl: '',
+    cholesterolVldl: '',
+    triglycerides: '',
+    tgo: '',
+    tgp: '',
+    tsh: '',
+    t4Free: '',
+    tpSeconds: '',
+    tptSeconds: '',
     vdrl: 'No Reactivo',
     hiv: 'No Reactivo',
-    toxoIgg: 'Positivo',
+    toxoIgg: 'Negativo',
     toxoIgm: 'Negativo',
-    urineNotes: 'Aspecto límpido, densidad 1015, pH 6.0, leucocitos 0-2 x campo, bacterias escasas, proteínas negativo.',
-    fecesNotes: 'Color pardo, consistencia blanda, sin parásitos observados.',
-    otherNotes: 'Perfil serológico obstétrico sin signos de infección aguda.',
+    urineNotes: '',
+    fecesNotes: '',
+    otherNotes: '',
   });
+  const [lab, setLab] = useState<GinecoLabRecord>(buildEmptyLab);
+
+  useEffect(() => {
+    setLab(buildEmptyLab());
+  }, [patientId, isOpen]);
 
   if (!isOpen) return null;
 
@@ -116,7 +123,7 @@ export function GinecoLabPanelModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div ref={printSheetRef} className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Cabecera */}
         <div className="px-6 py-4 border-b border-border bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-transparent flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -135,9 +142,9 @@ export function GinecoLabPanelModal({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 print:hidden">
             <button
-              onClick={() => window.print()}
+              onClick={() => printElementAsLetter(printSheetRef.current, `Laboratorio Clínico - ${patientName}`)}
               type="button"
               className="p-2 rounded-xl text-slate-500 hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >

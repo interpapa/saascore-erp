@@ -34,11 +34,9 @@ export function calculateGAFromCRL(crlMm: number): { weeks: number; days: number
   if (!crlMm || crlMm < 3) {
     return { weeks: 0, days: 0, formatted: '—' };
   }
-  // Robinson & Fleming: Días = 8.052 * sqrt(CRL * 1.037) + 23.73 (aproximado en semanas Hadlock)
-  // Tabla estándar de regresión Hadlock: Semanas = 8.052 * sqrt(crlMm) * 0.1 + 5.2 aprox
-  // Fórmula polinómica estándar FMF / Hadlock:
-  // GA (días) = 42 + 1.1 * CRL (para CRL entre 5 y 84 mm)
-  const daysTotal = Math.round(42 + 1.05 * crlMm);
+  // Fórmula estándar de Robinson & Fleming (validada FMF I Trimestre 5–84 mm):
+  // GA (días) = 8.052 * sqrt(CRL * 1.037) + 23.73
+  const daysTotal = Math.round(8.052 * Math.sqrt(crlMm * 1.037) + 23.73);
   const weeks = Math.floor(daysTotal / 7);
   const days = daysTotal % 7;
   return {
@@ -82,8 +80,9 @@ export function calculateGAFromHC(hcMm: number): { weeks: number; days: number; 
  */
 export function calculateGAFromAC(acMm: number): { weeks: number; days: number; formatted: string } {
   if (!acMm || acMm < 50) return { weeks: 0, days: 0, formatted: '—' };
-  // Hadlock AC: GA = 8.14 + 0.0703 * AC + 0.00011 * (AC^2)
-  const gaWeeksDecimal = 8.14 + 0.0703 * acMm + 0.00011 * Math.pow(acMm, 2);
+  // Regresión estándar Hadlock et al. (en cm): GA = 8.14 + 0.753 * AC_cm + 0.0036 * (AC_cm^2)
+  const acCm = acMm / 10;
+  const gaWeeksDecimal = 8.14 + 0.753 * acCm + 0.0036 * Math.pow(acCm, 2);
   const totalDays = Math.round(gaWeeksDecimal * 7);
   const weeks = Math.floor(totalDays / 7);
   const days = totalDays % 7;
@@ -96,8 +95,9 @@ export function calculateGAFromAC(acMm: number): { weeks: number; days: number; 
  */
 export function calculateGAFromFL(flMm: number): { weeks: number; days: number; formatted: string } {
   if (!flMm || flMm < 10) return { weeks: 0, days: 0, formatted: '—' };
-  // Hadlock FL: GA = 10.35 + 0.206 * FL + 0.00165 * (FL^2)
-  const gaWeeksDecimal = 10.35 + 0.206 * flMm + 0.00165 * Math.pow(flMm, 2);
+  // Regresión estándar Hadlock et al. (en cm): GA = 10.35 + 2.460 * FL_cm + 0.170 * (FL_cm^2)
+  const flCm = flMm / 10;
+  const gaWeeksDecimal = 10.35 + 2.46 * flCm + 0.17 * Math.pow(flCm, 2);
   const totalDays = Math.round(gaWeeksDecimal * 7);
   const weeks = Math.floor(totalDays / 7);
   const days = totalDays % 7;
@@ -137,13 +137,15 @@ export function calculateEFW(
   let log10Weight: number;
 
   if (bpdCm > 0 && hcCm > 0) {
-    // Hadlock 4 parámetros (BPD, HC, AC, FL)
+    // Hadlock IV (BPD, HC, AC, FL):
+    // log10(EFW) = 1.3596 + 0.0064*HC + 0.0424*AC + 0.174*FL + 0.00061*(BPD*AC) - 0.00386*(AC*FL)
     log10Weight =
-      1.3596 -
-      0.00386 * (acCm * flCm) +
+      1.3596 +
       0.0064 * hcCm +
-      0.0438 * acCm +
-      0.158 * flCm;
+      0.0424 * acCm +
+      0.174 * flCm +
+      0.00061 * (bpdCm * acCm) -
+      0.00386 * (acCm * flCm);
   } else if (hcCm > 0) {
     // Hadlock 3 parámetros (HC, AC, FL)
     log10Weight =

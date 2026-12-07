@@ -35,6 +35,7 @@ import {
 
 function getModuleHref(id: string): string {
   if (id === 'config') return '/configuracion';
+  if (id === 'ai_scribe') return '/ginecologia';
   if (id === 'med_general') return '/clinica?spec=med_general';
   if (['cardiologia', 'pediatria', 'dermatologia', 'traumatologia', 'oftalmologia'].includes(id)) {
     return '/clinica?spec=' + id;
@@ -96,6 +97,7 @@ export default function AppsManagerPage() {
     { id: 'oftalmologia', name: 'Oftalmología & Optometría', category: 'salud', icon: Eye, gradient: 'from-teal-500 to-emerald-700', description: 'Agudeza visual Snellen, refracción subjetiva OD/OI (Esfera, Cilindro, Eje) y tonometría ocular.' },
     { id: 'med_general', name: 'Medicina General e Interna', category: 'salud', icon: Stethoscope, gradient: 'from-cyan-500 to-blue-600', description: 'Consulta integral de medicina interna, evaluación por sistemas, riesgo cardiovascular y PAM.' },
     { id: 'clinica', name: 'Clínica Médica Multi-Especialidad', category: 'salud', icon: HeartPulse, gradient: 'from-rose-500 to-red-600', description: 'Historia médica unificada, triaje de signos vitales, evolución SOAP, récipe digital y estación médica.' },
+    { id: 'ai_scribe', name: 'Escriba Clínico IA por Voz (MVP)', category: 'salud', icon: Sparkles, gradient: 'from-pink-500 to-purple-600', description: 'Escucha la consulta gineco-obstétrica y pre-llena automáticamente SOAP, CIE-10, récipe y servicios hacia Caja POS.' },
     { id: 'barberia', name: 'Barbería & Estilo Masculino', category: 'operaciones', icon: Scissors, gradient: 'from-amber-600 to-stone-800', description: 'Estación de silla de barbero, turnos walk-in en sala, ritual de toalla caliente, cortes fade y comisiones de estilistas.' },
     { id: 'grooming', name: 'Peluquería & Spa Canino', category: 'operaciones', icon: Dog, gradient: 'from-emerald-500 to-teal-700', description: 'Ficha de mascotas, razas, tipos de manto, control de temperamento, inspección de nudos/parásitos y pipeline de baño/corte.' },
     { id: 'suscripciones', name: 'Suscripciones & Membresías', category: 'comercial', icon: CreditCard, gradient: 'from-indigo-500 to-purple-600', description: 'Planes recurrentes, academias, cortes de cobro, extensiones de ciclo, semáforo de mora y WhatsApp.' },

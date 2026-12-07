@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import { X, Printer, Save, Activity, Layers, Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { calculateEllipsoidVolume } from '@/lib/ginecologia/biometryCalculators';
 
@@ -124,13 +125,15 @@ export function UltrasoundGinecoModal({
     onClose();
   };
 
+  const printSheetRef = useRef<HTMLDivElement>(null);
+
   const handlePrint = () => {
-    window.print();
+    printElementAsLetter(printSheetRef.current, `Ecografía Ginecológica - ${patientName}`);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div ref={printSheetRef} className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Cabecera Estilo Himego Moderno */}
         <div className="px-6 py-4 border-b border-border bg-gradient-to-r from-pink-500/10 via-purple-500/5 to-transparent flex items-center justify-between">
           <div className="flex items-center gap-3">

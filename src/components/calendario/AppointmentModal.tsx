@@ -78,6 +78,7 @@ export function AppointmentModal({
   const [isQuickCreatingClient, setIsQuickCreatingClient] = useState(false);
   const [quickClientName, setQuickClientName] = useState('');
   const [quickClientPhone, setQuickClientPhone] = useState('');
+  const [quickClientTaxId, setQuickClientTaxId] = useState('');
   const [isSavingQuickClient, setIsSavingQuickClient] = useState(false);
   const [employeeId, setEmployeeId] = useState(initialEmployeeId || '');
   const [dateStr, setDateStr] = useState(toYYYYMMDD(new Date()));
@@ -1041,12 +1042,19 @@ export function AppointmentModal({
                         <p className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
                           Crear cliente en el directorio al instante:
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <input
                             type="text"
                             placeholder="Nombre completo *"
                             value={quickClientName}
                             onChange={(e) => setQuickClientName(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Cédula / RIF (Ej: V-18452123)"
+                            value={quickClientTaxId}
+                            onChange={(e) => setQuickClientTaxId(e.target.value)}
                             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
                           />
                           <input
@@ -1068,12 +1076,14 @@ export function AppointmentModal({
                                 const created = await onQuickCreateClient({
                                   name: quickClientName.trim(),
                                   phone: quickClientPhone.trim() || undefined,
+                                  tax_id: quickClientTaxId.trim() || undefined,
                                 });
                                 if (created?.id) {
                                   setClientId(created.id);
                                   setClientSearch('');
                                   setQuickClientName('');
                                   setQuickClientPhone('');
+                                  setQuickClientTaxId('');
                                   setIsQuickCreatingClient(false);
                                 }
                               } finally {

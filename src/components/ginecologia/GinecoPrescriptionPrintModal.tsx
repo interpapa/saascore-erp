@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useRef } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import { X, Printer, Share2, Baby, FileText, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/components/core/ToastProvider';
 
@@ -44,11 +45,12 @@ export function GinecoPrescriptionPrintModal({
   clinicPhone = '+58 412-0000000',
 }: GinecoPrescriptionPrintModalProps) {
   const { toast } = useToast();
+  const printSheetRef = useRef<HTMLDivElement>(null);
 
   if (!isOpen) return null;
 
   const handlePrint = () => {
-    window.print();
+    printElementAsLetter(printSheetRef.current, `Récipe Gineco-Obstétrico - ${patientName}`);
   };
 
   const handleShareWhatsApp = () => {
@@ -125,7 +127,7 @@ export function GinecoPrescriptionPrintModal({
 
         {/* Hoja de Récipe Digital para Imprimir */}
         <div className="flex-1 overflow-y-auto pr-1 print:overflow-visible print:p-0">
-          <div className="bg-white text-slate-900 p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm print:shadow-none print:border-none print:p-0 space-y-6">
+          <div ref={printSheetRef} className="bg-white text-slate-900 p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm print:shadow-none print:border-none print:p-0 space-y-6">
             {/* Membrete Médico */}
             <div className="flex items-start justify-between border-b-2 border-pink-500 pb-4">
               <div>

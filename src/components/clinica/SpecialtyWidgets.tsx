@@ -1209,18 +1209,18 @@ export function SpecialtyWidgets({
   // 3. GINECOLOGÍA Y OBSTETRICIA
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   if (specialtyId === 'med_ginecologia') {
-    const gestas = Number(specialtyState.gestas ?? 1);
+    const gestas = Number(specialtyState.gestas ?? 0);
     const partos = Number(specialtyState.partos ?? 0);
     const cesareas = Number(specialtyState.cesareas ?? 0);
     const abortos = Number(specialtyState.abortos ?? 0);
-    const menarquia = specialtyState.menarquia || '12 años';
-    const ritmoMenstrual = specialtyState.ritmoMenstrual || '28 x 4 días (Eumenorreica)';
-    const anticoncepcion = specialtyState.anticoncepcion || 'Ninguno / Control Prenatal';
-    const ultimoPap = specialtyState.ultimoPap || 'Negativo para lesión intraepitelial (Hace <1 año)';
+    const menarquia = specialtyState.menarquia || '';
+    const ritmoMenstrual = specialtyState.ritmoMenstrual || '';
+    const anticoncepcion = specialtyState.anticoncepcion || '';
+    const ultimoPap = specialtyState.ultimoPap || '';
     const furDate = specialtyState.furDate || '';
-    const fcfLpm = Number(specialtyState.fcfLpm ?? 144);
-    const uterineHeightCm = Number(specialtyState.uterineHeightCm ?? 24);
-    const fetalMovements = specialtyState.fetalMovements || 'Presentes y vigorosos (++/+++)';
+    const fcfLpm = Number(specialtyState.fcfLpm ?? 0);
+    const uterineHeightCm = Number(specialtyState.uterineHeightCm ?? 0);
+    const fetalMovements = specialtyState.fetalMovements || '';
 
     const wheel = calculateObstetricWheel(furDate);
 

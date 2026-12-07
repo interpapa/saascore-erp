@@ -54,9 +54,9 @@ Existen **3 mecanismos reales de navegación** en el sistema:
 ### 🩺 Clúster de Salud & Especialidades
 | Ruta | Archivo Principal | Tamaño / Tipo | Propósito y Capacidades |
 | :--- | :--- | :--- | :--- |
-| `/clinica` | `src/app/(erp)/clinica/page.tsx` | ~88 KB (Estación Clínica) | Estación unificada de consulta médica, triaje de signos vitales (PAM, IMC), evolución SOAP, recetas digitales, diagnóstico CIE-10 e historial clínico filtrado por especialidad. |
+| `/clinica` | `src/app/(erp)/clinica/page.tsx` | Estación Clínica Unificada | Recepción/Agenda de Hoy, vinculación de citas (`PatientLinkConfirmModal`), expediente por 4 Tabs (`UnifiedTimelineTab` filtrable por fechas, Ficha Permanente, `PatientMediaGalleryTab`, Órdenes POS), triaje limpio y récipe Carta. |
 | `/odontologia` | `src/app/(erp)/odontologia/page.tsx` | ~154 KB (Suite Especializada) | Odontograma digital FDI interactivo (piezas 11-48 y temporales 51-85), ortodoncia, endodoncia, periodoncia y presupuestos por fases. |
-| `/ginecologia` | `src/app/(erp)/ginecologia/page.tsx` | ~139 KB (Suite Especializada) | Historia obstétrica (G-P-C-A), gestograma interactivo por FUM, ecografía gineco-obstétrica, citología Bethesda y control prenatal. |
+| `/ginecologia` | `src/app/(erp)/ginecologia/page.tsx` | Suite Especializada + IA MVP | Agenda del día, 4 Tabs unificados (`UnifiedTimelineTab`, Ficha Permanente 5 pestañas, `PatientMediaGalleryTab`, Kanban/POS), biometría Robinson/Hadlock IV, selector de servicios hacia Caja POS (`ORD-GIN-*` y `QX-*`) y Escriba Clínico IA (`GinecoVoiceScribeBar`). |
 | `/cardiologia` | `src/app/(erp)/cardiologia/page.tsx` | 140 B (Redirección) | `redirect('/clinica?spec=cardiologia')` con widgets cardiovasculares específicos. |
 | `/pediatria` | `src/app/(erp)/pediatria/page.tsx` | 136 B (Redirección) | `redirect('/clinica?spec=pediatria')` con percentiles de crecimiento y dosis por peso. |
 | `/dermatologia` | `src/app/(erp)/dermatologia/page.tsx` | 142 B (Redirección) | `redirect('/clinica?spec=dermatologia')` con fototipo Fitzpatrick y mapa dérmico. |
@@ -92,6 +92,7 @@ Existen **3 mecanismos reales de navegación** en el sistema:
 | `/api/appointments/delete` | `src/app/api/appointments/delete/route.ts` | Route Handler (REST) | Endpoint HTTP POST/DELETE para cancelación/liberación atómica de citas y desbloqueo de horarios con auditoría, operando como fallback ultra-resiliente contra fallos de render o digests de Server Components. |
 | `/api/appointments/update` | `src/app/api/appointments/update/route.ts` | Route Handler (REST) | Endpoint HTTP POST para actualización de citas (`metadata`/pago, `status`, `price` y `details` base con anti-colisión) como fallback resiliente en `/calendario`. |
 | `/api/employees` | `src/app/api/employees/route.ts` | Route Handler (REST) | Endpoint HTTP GET/POST para consulta, creación, edición y eliminación de colaboradores con diagnóstico forense paso a paso y códigos de error PostgreSQL. |
+| `/api/ai/gineco-scribe` | `src/app/api/ai/gineco-scribe/route.ts` | Route Handler (REST + Gemini) | Escriba Clínico IA por Voz (`@google/genai` + `gemini-2.5-flash`) protegido por `validateUserTenantAccess`, `ai_scribe` + `ginecologia` y `checkRateLimit`; procesa audio efímero con esquema Zod anti-alucinación y catálogo real. |
 
 ---
 

@@ -72,6 +72,12 @@ import { useTenantResolver } from '@/hooks/useTenantResolver';
 import { useToast } from '@/components/core/ToastProvider';
 import { SpecialtyWidgets, ClinicalVitalsInput } from '@/components/clinica/SpecialtyWidgets';
 import { PrescriptionPrintModal } from '@/components/clinica/PrescriptionPrintModal';
+import { UnifiedTimelineTab, UnifiedTimelineItem } from '@/components/clinica/UnifiedTimelineTab';
+import { PatientMediaGalleryTab } from '@/components/clinica/PatientMediaGalleryTab';
+import { PatientLinkConfirmModal, UnlinkedAppointmentContext } from '@/components/clinica/PatientLinkConfirmModal';
+import { getAppointmentsAction, updateAppointmentMetadataAction } from '@/app/actions/appointments';
+import { getLocalDateStringCaracas, formatAppointmentTime } from '@/lib/calendario/calendarDateUtils';
+import { normalizePersonName, normalizePhoneLast10, normalizeTaxId } from '@/lib/core/patientIdentity';
 
 const SPECIALTY_ICON_MAP: Record<MedicalSpecialtyId, React.ComponentType<{ className?: string }>> = {
   med_general: Stethoscope,
@@ -234,11 +240,18 @@ export default function ClinicaMultiEspecialidadPage() {
   const [patients, setPatients] = useState<Entity[]>([]);
   const [doctors, setDoctors] = useState<Entity[]>([]);
   const [tenantItems, setTenantItems] = useState<any[]>([]);
+  const [todayAppointments, setTodayAppointments] = useState<any[]>([]);
+  const [activeAppointmentId, setActiveAppointmentId] = useState<string | null>(null);
+  const [pendingApptToLink, setPendingApptToLink] = useState<UnlinkedAppointmentContext | null>(null);
 
   const [selectedPatient, setSelectedPatient] = useState<Entity | null>(null);
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
   const [patientSearch, setPatientSearch] = useState('');
   const [isPatientDropdownOpen, setIsPatientDropdownOpen] = useState(false);
+
+  // Flujo limpio de Expediente por Tabs vs Nueva Consulta
+  const [activePatientTab, setActivePatientTab] = useState<'historial' | 'ficha' | 'galeria' | 'ordenes'>('historial');
+  const [isConsulting, setIsConsulting] = useState(false);
 
   // Modal de Nuevo Paciente
   const [isNewPatientModalOpen, setIsNewPatientModalOpen] = useState(false);
@@ -256,7 +269,9 @@ export default function ClinicaMultiEspecialidadPage() {
   const [medicalProfile, setMedicalProfile] = useState<ClinicalMedicalProfile>({});
   const [specialtiesState, setSpecialtiesState] = useState<Record<string, any>>({});
   const [clinicalEncounters, setClinicalEncounters] = useState<ClinicalEncounterRecord[]>([]);
-  const [filterBySpecialty, setFilterBySpecialty] = useState(true);
+  const [entityRecords, setEntityRecords] = useState<any[]>([]);
+  const [patientOrders, setPatientOrders] = useState<any[]>([]);
+  const [filterBySpecialty, setFilterBySpecialty] = useState(false);
 
   // Edición en vivo del Cintillo de Alertas Médicas (Alergias y Patologías Crónicas)
   const [isEditingAlerts, setIsEditingAlerts] = useState(false);
@@ -264,15 +279,15 @@ export default function ClinicaMultiEspecialidadPage() {
   const [chronicDraft, setChronicDraft] = useState('');
   const [bloodTypeDraft, setBloodTypeDraft] = useState('O+');
 
-  // 4. Barra de Triaje y Signos Vitales
+  // 4. Barra de Triaje y Signos Vitales (vacíos por defecto — sin datos inventados)
   const [vitals, setVitals] = useState<ClinicalVitalsInput>({
-    systolic: 120,
-    diastolic: 80,
-    heartRate: 74,
-    temperature: 36.6,
-    spo2: 98,
-    weightKg: 68,
-    heightCm: 168,
+    systolic: 0,
+    diastolic: 0,
+    heartRate: 0,
+    temperature: 0,
+    spo2: 0,
+    weightKg: 0,
+    heightCm: 0,
   });
 
   const bmiCalc = useMemo(
@@ -310,15 +325,40 @@ export default function ClinicaMultiEspecialidadPage() {
     [doctors, selectedDoctorId]
   );
 
-  // Carga inicial de pacientes, médicos (entities tipo employee) e inventario de servicios
+  // Limpia estrictamente el borrador de consulta para evitar cruces entre pacientes
+  const resetConsultationDraft = useCallback(() => {
+    setVitals({
+      systolic: 0,
+      diastolic: 0,
+      heartRate: 0,
+      temperature: 0,
+      spo2: 0,
+      weightKg: 0,
+      heightCm: 0,
+    });
+    setChiefComplaint('');
+    setSoapSubjective('');
+    setSoapObjective('');
+    setSoapAssessment('');
+    setSoapCie10('');
+    setSoapPlan('');
+    setCie10Search('');
+    setRxMedications('');
+    setRxInstructions('');
+    setRxLabOrders('');
+    setSessionOrderItems([]);
+  }, []);
+
+  // Carga inicial de pacientes, médicos (entities tipo employee), servicios y citas de hoy
   const loadInitialStationData = useCallback(async () => {
     if (!tenantId) return;
     try {
       setIsLoading(true);
-      const [custRes, empRes, itemsRes] = await Promise.allSettled([
+      const [custRes, empRes, itemsRes, apptRes] = await Promise.allSettled([
         getEntitiesAction(tenantId, 'customer', 250, effectiveActor),
         getEntitiesAction(tenantId, 'employee', 100, effectiveActor),
         getItemsAction(tenantId, undefined, 200, effectiveActor),
+        getAppointmentsAction(tenantId, undefined, effectiveActor),
       ]);
 
       if (
@@ -337,8 +377,6 @@ export default function ClinicaMultiEspecialidadPage() {
             if (matched) {
               setSelectedPatient(matched);
             }
-          } else if (list.length > 0) {
-            setSelectedPatient((prev) => prev || list[0]);
           }
         }
       }
@@ -361,10 +399,18 @@ export default function ClinicaMultiEspecialidadPage() {
       }
 
       if (empList.length > 0) {
-        setDoctors(empList);
-        if (empList.length > 0) {
-          setSelectedDoctorId((prev) => prev || empList[0].id);
-        }
+        const medicalDocs = empList.filter((e: any) => {
+          const m = e.metadata || {};
+          return (
+            m.is_doctor ||
+            m.doctor_config?.is_active ||
+            m.specialty ||
+            (Array.isArray(m.modules) && m.modules.some((mod: string) => mod === 'clinica' || mod.startsWith('med_')))
+          );
+        });
+        const finalDocs = medicalDocs.length > 0 ? medicalDocs : empList;
+        setDoctors(finalDocs);
+        setSelectedDoctorId((prev) => prev || finalDocs[0].id);
       }
 
       if (
@@ -373,6 +419,16 @@ export default function ClinicaMultiEspecialidadPage() {
         Array.isArray(itemsRes.value.items)
       ) {
         setTenantItems(itemsRes.value.items);
+      }
+
+      if (apptRes.status === 'fulfilled' && apptRes.value?.success && Array.isArray(apptRes.value.appointments)) {
+        const todayCaracas = getLocalDateStringCaracas();
+        const todayList = apptRes.value.appointments.filter((a: any) => {
+          if (!a.start_time || a.status === 'cancelled' || a.metadata?.is_block) return false;
+          const apptDate = new Date(a.start_time).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+          return apptDate === todayCaracas;
+        });
+        setTodayAppointments(todayList);
       }
     } catch (err) {
       console.error('[ClinicaMultiEspecialidadPage] Error cargando datos:', err);
@@ -385,7 +441,7 @@ export default function ClinicaMultiEspecialidadPage() {
     loadInitialStationData();
   }, [loadInitialStationData]);
 
-  // Cargar expediente clínico cuando cambia el paciente seleccionado
+  // Cargar expediente clínico unificado cuando cambia el paciente seleccionado
   const loadPatientClinicalRecord = useCallback(
     async (patientId: string) => {
       if (!tenantId || !patientId) return;
@@ -396,23 +452,12 @@ export default function ClinicaMultiEspecialidadPage() {
           setMedicalProfile(res.medical_profile || {});
           setSpecialtiesState(res.specialties_state || {});
           setClinicalEncounters(res.clinical_encounters || []);
+          setEntityRecords(res.entity_records || []);
+          setPatientOrders(res.orders || []);
 
           setAllergiesDraft(res.medical_profile?.allergies || '');
           setChronicDraft(res.medical_profile?.chronicConditions || '');
           setBloodTypeDraft(res.medical_profile?.bloodType || 'O+');
-
-          if (res.vitals_history && res.vitals_history.length > 0) {
-            const latest = res.vitals_history[0];
-            setVitals({
-              systolic: Number(latest.systolicBP ?? 120),
-              diastolic: Number(latest.diastolicBP ?? 80),
-              heartRate: Number(latest.heartRateBpm ?? 74),
-              temperature: Number(latest.temperatureC ?? 36.6),
-              spo2: Number(latest.spo2Percent ?? 98),
-              weightKg: Number(latest.weightKg ?? 68),
-              heightCm: Number(latest.heightCm ?? 168),
-            });
-          }
         }
       } catch (err) {
         console.error('[loadPatientClinicalRecord] Error:', err);
@@ -424,14 +469,20 @@ export default function ClinicaMultiEspecialidadPage() {
   );
 
   useEffect(() => {
+    resetConsultationDraft();
+    setIsEditingAlerts(false);
     if (selectedPatient?.id) {
       loadPatientClinicalRecord(selectedPatient.id);
     } else {
       setMedicalProfile({});
       setSpecialtiesState({});
       setClinicalEncounters([]);
+      setEntityRecords([]);
+      setPatientOrders([]);
+      setIsConsulting(false);
+      setActiveAppointmentId(null);
     }
-  }, [selectedPatient?.id, loadPatientClinicalRecord]);
+  }, [selectedPatient?.id, loadPatientClinicalRecord, resetConsultationDraft]);
 
   // Procedimientos de la especialidad activa combinados con precios personalizados
   const specialtyProcedures: MedicalProcedureDefinition[] = useMemo(() => {
@@ -668,25 +719,30 @@ export default function ClinicaMultiEspecialidadPage() {
     try {
       setIsSavingAndDispatching(true);
       const doctorNameUsed = selectedDoctor?.name || effectiveActor.email;
+      const docMeta = ((selectedDoctor as any)?.metadata || {}) as Record<string, any>;
+      const doctorCommission = Number(docMeta.commission_percent || docMeta.doctor_config?.commission_percent || 0);
+
+      // Guardar únicamente los signos vitales efectivamente registrados hoy
+      const measuredVitals: Record<string, number> = {};
+      if (vitals.weightKg > 0) measuredVitals.weightKg = vitals.weightKg;
+      if (vitals.heightCm > 0) measuredVitals.heightCm = vitals.heightCm;
+      if (vitals.weightKg > 0 && vitals.heightCm > 0) measuredVitals.bmi = bmiCalc.bmi;
+      if (vitals.systolic > 0) measuredVitals.systolicBP = vitals.systolic;
+      if (vitals.diastolic > 0) measuredVitals.diastolicBP = vitals.diastolic;
+      if (vitals.systolic > 0 && vitals.diastolic > 0) measuredVitals.map = mapCalc.map;
+      if (vitals.heartRate > 0) measuredVitals.heartRateBpm = vitals.heartRate;
+      if (vitals.temperature > 0) measuredVitals.temperatureC = vitals.temperature;
+      if (vitals.spo2 > 0) measuredVitals.spo2Percent = vitals.spo2;
 
       const saveRes = await saveClinicalEncounterAction(
         tenantId,
         {
           patientId: selectedPatient.id,
+          appointmentId: activeAppointmentId || undefined,
           specialtyId: activeSpecialtyId,
           doctorId: selectedDoctor?.id,
           doctorName: doctorNameUsed,
-          vitals: {
-            weightKg: vitals.weightKg,
-            heightCm: vitals.heightCm,
-            bmi: bmiCalc.bmi,
-            systolicBP: vitals.systolic,
-            diastolicBP: vitals.diastolic,
-            map: mapCalc.map,
-            heartRateBpm: vitals.heartRate,
-            temperatureC: vitals.temperature,
-            spo2Percent: vitals.spo2,
-          },
+          vitals: Object.keys(measuredVitals).length > 0 ? measuredVitals : undefined,
           medicalProfileUpdates: {
             allergies: allergiesDraft || medicalProfile.allergies,
             chronicConditions: chronicDraft || medicalProfile.chronicConditions,
@@ -733,6 +789,12 @@ export default function ClinicaMultiEspecialidadPage() {
         setClinicalEncounters(saveRes.clinical_encounters);
       }
 
+      if (activeAppointmentId) {
+        setTodayAppointments((prev) =>
+          prev.map((a) => (a.id === activeAppointmentId ? { ...a, status: 'completed' } : a))
+        );
+      }
+
       if (sendToPos && sessionOrderItems.length > 0) {
         const posRes = await dispatchClinicalOrderToPOSAction(
           tenantId,
@@ -743,6 +805,8 @@ export default function ClinicaMultiEspecialidadPage() {
             specialtyName: activeSpecialtyConfig.name,
             doctorId: selectedDoctor?.id,
             doctorName: doctorNameUsed,
+            doctorCommissionPercent: doctorCommission,
+            appointmentId: activeAppointmentId || undefined,
             items: sessionOrderItems,
             notes: `${soapCie10 ? `[${soapCie10}] ` : ''}${soapAssessment || chiefComplaint}`,
           },
@@ -755,7 +819,10 @@ export default function ClinicaMultiEspecialidadPage() {
             description: `Orden ${posRes.documentNumber} por $${posRes.totalAmount?.toFixed(2)} lista en Caja y Kanban.`,
             variant: 'success',
           });
-          setSessionOrderItems([]);
+          resetConsultationDraft();
+          setIsConsulting(false);
+          setActivePatientTab('historial');
+          loadPatientClinicalRecord(selectedPatient.id);
         } else {
           toast({
             title: 'Consulta guardada, pero falló el envío a Caja',
@@ -769,6 +836,10 @@ export default function ClinicaMultiEspecialidadPage() {
           description: 'El encuentro médico se anexó al historial cronológico del paciente.',
           variant: 'success',
         });
+        resetConsultationDraft();
+        setIsConsulting(false);
+        setActivePatientTab('historial');
+        loadPatientClinicalRecord(selectedPatient.id);
       }
     } finally {
       setIsSavingAndDispatching(false);
@@ -780,8 +851,290 @@ export default function ClinicaMultiEspecialidadPage() {
     return calculateExactPediatricAge(medicalProfile.birthDate).formatted;
   }, [medicalProfile.birthDate]);
 
+  // Historial unificado (consultas SOAP + notas de bitácora / entity_records)
+  const unifiedTimelineItems: UnifiedTimelineItem[] = useMemo(() => {
+    const encounterItems: UnifiedTimelineItem[] = clinicalEncounters.map((enc) => {
+      const specInfo =
+        MEDICAL_SPECIALTIES_MAP[enc.specialtyId as MedicalSpecialtyId] ||
+        MEDICAL_SPECIALTIES_MAP.med_general;
+      const vParts: string[] = [];
+      if (enc.vitals?.systolicBP) vParts.push(`PA: ${enc.vitals.systolicBP}/${enc.vitals.diastolicBP || '—'}`);
+      if (enc.vitals?.weightKg) vParts.push(`Peso: ${enc.vitals.weightKg} kg`);
+      if (enc.vitals?.heartRateBpm) vParts.push(`FC: ${enc.vitals.heartRateBpm} lpm`);
+      if (enc.vitals?.temperatureC) vParts.push(`T: ${enc.vitals.temperatureC}°C`);
+      return {
+        id: enc.id,
+        dateIso: enc.createdAt,
+        category: 'encounter',
+        categoryLabel: 'Consulta Médica',
+        specialtyId: enc.specialtyId,
+        specialtyLabel: specInfo.shortName,
+        title: enc.chiefComplaint || `Consulta de ${specInfo.shortName}`,
+        doctorName: enc.doctorName,
+        summary: enc.soap?.subjective || enc.soap?.objective || enc.soap?.plan || '',
+        diagnosis: enc.soap?.assessment || '',
+        cie10Code: enc.soap?.cie10Code || '',
+        vitalsSummary: vParts.join(' · '),
+        soap: enc.soap,
+        prescription: enc.prescription,
+        procedures: enc.selectedProcedures,
+        raw: enc,
+      };
+    });
+
+    const recordItems: UnifiedTimelineItem[] = (entityRecords || [])
+      .filter((r: any) => !encounterItems.some((e) => e.id === r.id))
+      .map((r: any) => ({
+        id: r.id,
+        dateIso: r.record_date || r.created_at || new Date().toISOString(),
+        category: r.record_type === 'gineco_ultrasound' ? 'ultrasound' : 'note',
+        categoryLabel:
+          r.record_type === 'gineco_encounter'
+            ? 'Ginecología'
+            : r.record_type === 'gineco_ultrasound'
+            ? 'Ecografía'
+            : 'Bitácora / Nota',
+        specialtyLabel: r.metadata?.specialty || (r.record_type?.startsWith('gineco') ? 'Ginecología' : 'Bitácora'),
+        title: r.title || 'Registro Clínico',
+        doctorName: r.metadata?.doctorName || r.created_by,
+        summary: r.body || r.metadata?.soap?.subjective || '',
+        diagnosis: r.metadata?.soap?.assessment || '',
+        cie10Code: r.metadata?.soap?.cie10Code || '',
+        soap: r.metadata?.soap,
+        prescription: r.metadata?.prescription,
+        raw: r,
+      }));
+
+    return [...encounterItems, ...recordItems];
+  }, [clinicalEncounters, entityRecords]);
+
+  // Atender cita desde Agenda del Día
+  const handleAttendAppointment = (appt: any) => {
+    const directId = appt.client_id || appt.entity_id;
+    const found = directId ? patients.find((p) => p.id === directId) : null;
+    if (found) {
+      setSelectedPatient(found);
+      setActiveAppointmentId(appt.id);
+      setIsConsulting(true);
+      return;
+    }
+    setPendingApptToLink({
+      id: appt.id,
+      title: appt.title,
+      client_id: appt.client_id,
+      client_name: appt.client_name || appt.metadata?.client_name || appt.title,
+      client_phone: appt.client_phone || appt.metadata?.client_phone,
+      service_name: appt.service_name || appt.metadata?.service_name,
+      start_time: appt.start_time,
+      metadata: appt.metadata,
+    });
+  };
+
+  const handleConfirmLinkAndAttend = async (patientId: string) => {
+    const found = patients.find((p) => p.id === patientId);
+    if (!found || !pendingApptToLink) return;
+
+    await updateAppointmentMetadataAction(
+      pendingApptToLink.id,
+      { client_id: found.id, entity_id: found.id, client_name: found.name },
+      tenantId,
+      effectiveActor
+    ).catch(() => {});
+
+    setTodayAppointments((prev) =>
+      prev.map((a) => (a.id === pendingApptToLink.id ? { ...a, client_id: found.id, client_name: found.name } : a))
+    );
+    setSelectedPatient(found);
+    setActiveAppointmentId(pendingApptToLink.id);
+    setIsConsulting(true);
+    setPendingApptToLink(null);
+  };
+
+  const handleCreateAndLinkAttend = async (initialData: { name: string; phone?: string; tax_id?: string }) => {
+    if (!pendingApptToLink) return;
+    const res = await createEntityAction(
+      {
+        type: 'customer',
+        name: initialData.name,
+        phone: initialData.phone || null,
+        tax_id: initialData.tax_id || null,
+        metadata: { has_clinical_history: true, has_history: true },
+      },
+      tenantId,
+      effectiveActor
+    );
+    if (res.success && res.entity) {
+      setPatients((prev) => [res.entity, ...prev.filter((p) => p.id !== res.entity.id)]);
+      await updateAppointmentMetadataAction(
+        pendingApptToLink.id,
+        { client_id: res.entity.id, entity_id: res.entity.id, client_name: res.entity.name },
+        tenantId,
+        effectiveActor
+      ).catch(() => {});
+      setSelectedPatient(res.entity);
+      setActiveAppointmentId(pendingApptToLink.id);
+      setIsConsulting(true);
+      setPendingApptToLink(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[var(--bg-secondary)] text-[var(--text-primary)] p-3 sm:p-6 space-y-5">
+      {!selectedPatient ? (
+        /* ESTADO 1: RECEPCIÓN DEL DÍA (BUSCADOR + AGENDA HOY, SIN FORMULARIOS ABIERTOS) */
+        <div className="max-w-6xl mx-auto space-y-5">
+          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div
+                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-md shrink-0"
+                style={{ backgroundColor: activeSpecialtyConfig.color }}
+              >
+                <Stethoscope className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--text-primary)]">
+                  Clínica Médica & Historiales Unificados
+                </h1>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Selecciona un paciente citado hoy o búscalo por nombre o cédula para abrir su expediente.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsNewPatientModalOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow-sm transition-all btn-haptic"
+            >
+              <Plus className="w-4 h-4" /> Nuevo Paciente
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Buscador de pacientes */}
+            <div className="lg:col-span-7 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-black uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-1.5">
+                  <Search className="w-4 h-4 text-sky-500" /> Directorio de Pacientes
+                </h2>
+                <span className="text-xs font-bold text-[var(--text-secondary)]">
+                  {patients.length} registrados
+                </span>
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={patientSearch}
+                  onChange={(e) => setPatientSearch(e.target.value)}
+                  placeholder="Buscar paciente por nombre, cédula o teléfono..."
+                  className="w-full pl-10 pr-4 py-3 text-sm font-semibold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              {isLoading ? (
+                <div className="py-10 text-center text-xs text-[var(--text-secondary)]">Cargando pacientes...</div>
+              ) : filteredPatients.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[var(--text-secondary)] space-y-2">
+                  <p>No se encontraron pacientes.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (patientSearch.trim()) setNewPatientName(patientSearch.trim());
+                      setIsNewPatientModalOpen(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold"
+                  >
+                    + Crear ficha para &ldquo;{patientSearch.trim() || 'nuevo paciente'}&rdquo;
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+                  {filteredPatients.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPatient(p);
+                        setActiveAppointmentId(null);
+                        setIsConsulting(false);
+                        setActivePatientTab('historial');
+                      }}
+                      className="text-left p-3.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/50 hover:border-sky-500/50 hover:bg-sky-500/5 transition-all group"
+                    >
+                      <div className="font-black text-xs text-[var(--text-primary)] group-hover:text-sky-600 truncate">
+                        {p.name}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] font-mono mt-0.5 truncate">
+                        C.I: {p.tax_id || 'S/C'} · {p.phone || 'Sin teléfono'}
+                      </div>
+                      <div className="mt-2 text-[11px] font-bold text-sky-600">Abrir Expediente →</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Sala de Espera / Citas de Hoy */}
+            <div className="lg:col-span-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-black uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-emerald-500" /> Agenda Médica de Hoy
+                </h2>
+                <span className="text-xs font-bold text-[var(--text-secondary)]">
+                  {todayAppointments.length} cita(s)
+                </span>
+              </div>
+
+              {todayAppointments.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[var(--text-secondary)] border border-dashed border-[var(--border-color)] rounded-xl">
+                  No hay citas médicas agendadas para hoy.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                  {todayAppointments.map((appt) => {
+                    const isDone = appt.status === 'completed';
+                    return (
+                      <div
+                        key={appt.id}
+                        className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/40 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-lg bg-sky-500/10 text-sky-600 text-[10px] font-black font-mono">
+                              {appt.start_time ? formatAppointmentTime(appt.start_time) : 'Hoy'}
+                            </span>
+                            {isDone && (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 text-[10px] font-bold">
+                                Atendido
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-black text-[var(--text-primary)] truncate mt-1">
+                            {appt.client_name || appt.metadata?.client_name || appt.title || 'Paciente'}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                            {appt.service_name || appt.metadata?.service_name || 'Consulta'}
+                            {appt.employee_name ? ` · ${appt.employee_name}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAttendAppointment(appt)}
+                          className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shrink-0 btn-haptic"
+                        >
+                          Atender →
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* CABECERA PRINCIPAL + SELECTOR DE PACIENTE Y MÉDICO TRATANTE */}
       <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -793,91 +1146,58 @@ export default function ClinicaMultiEspecialidadPage() {
               <Stethoscope className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--text-primary)]">
-                  Clínica Médica Multi-Especialidad
+                  {selectedPatient.name}
                 </h1>
+                {selectedPatient.tax_id && (
+                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-color)]">
+                    {selectedPatient.tax_id}
+                  </span>
+                )}
+                {patientAgeDisplay && (
+                  <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+                    · {patientAgeDisplay}
+                  </span>
+                )}
                 <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${activeSpecialtyConfig.badgeBg}`}>
                   {activeSpecialtyConfig.shortName}
                 </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                {activeSpecialtyConfig.description}
+                Alergias: <strong className={medicalProfile.allergies && medicalProfile.allergies !== 'Negadas' ? 'text-rose-600' : ''}>{medicalProfile.allergies || 'Negadas'}</strong> · Grupo: <strong>{medicalProfile.bloodType || 'O+'}</strong>
               </p>
             </div>
           </div>
 
-          {/* Selector de Paciente y Médico Tratante */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Selector de Paciente */}
-            <div className="relative min-w-[240px] flex-1 sm:flex-initial">
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={
-                      isPatientDropdownOpen
-                        ? patientSearch
-                        : selectedPatient
-                        ? `${selectedPatient.name}${selectedPatient.tax_id ? ` (${selectedPatient.tax_id})` : ''}`
-                        : patientSearch
-                    }
-                    onFocus={() => {
-                      setIsPatientDropdownOpen(true);
-                      setPatientSearch('');
-                    }}
-                    onChange={(e) => {
-                      setPatientSearch(e.target.value);
-                      setIsPatientDropdownOpen(true);
-                    }}
-                    placeholder="Buscar paciente por nombre o cédula..."
-                    className="w-full pl-8 pr-3 py-2 text-xs font-semibold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsNewPatientModalOpen(true)}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition-all shrink-0"
-                  title="Crear Paciente Nuevo"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Nuevo Paciente</span>
-                </button>
-              </div>
-
-              {isPatientDropdownOpen && (
-                <div className="absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] shadow-xl z-30 divide-y divide-[var(--border-color)]">
-                  {filteredPatients.length === 0 ? (
-                    <div className="p-3 text-xs text-[var(--text-secondary)] text-center">
-                      No se encontraron pacientes. Usa &ldquo;Nuevo Paciente&rdquo;.
-                    </div>
-                  ) : (
-                    filteredPatients.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedPatient(p);
-                          setIsPatientDropdownOpen(false);
-                        }}
-                        className="w-full text-left px-3.5 py-2.5 hover:bg-[var(--bg-secondary)] transition-colors flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <div className="font-bold text-[var(--text-primary)]">{p.name}</div>
-                          <div className="text-[10px] text-[var(--text-secondary)]">
-                            {p.tax_id || 'Sin Doc'} · {p.phone || 'Sin Teléfono'}
-                          </div>
-                        </div>
-                        {selectedPatient?.id === p.id && (
-                          <Check className="w-4 h-4 text-emerald-500" />
-                        )}
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isConsulting ? (
+              <button
+                type="button"
+                onClick={() => {
+                  resetConsultationDraft();
+                  setIsConsulting(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow-sm transition-all btn-haptic"
+              >
+                <Plus className="w-4 h-4" /> + Nueva Consulta de Hoy
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsConsulting(false)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-xs font-bold"
+              >
+                ← Ver Expediente (4 Tabs)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedPatient(null)}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <X className="w-3.5 h-3.5" /> Cambiar Paciente
+            </button>
 
             {/* Selector de Médico Tratante */}
             <div className="flex items-center gap-2 bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-xl px-3 py-1.5">
@@ -969,6 +1289,164 @@ export default function ClinicaMultiEspecialidadPage() {
         </div>
       </div>
 
+      {/* BARRA DE 4 PESTAÑAS DEL EXPEDIENTE CUANDO NO ESTÁ EN CONSULTA ACTIVA */}
+      {!isConsulting ? (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {[
+              { id: 'historial', label: `Consultas e Historial (${unifiedTimelineItems.length})`, icon: Clock },
+              { id: 'ficha', label: 'Ficha Permanente & Antecedentes', icon: ShieldAlert },
+              { id: 'galeria', label: 'Imágenes y Estudios', icon: ImageIcon },
+              { id: 'ordenes', label: `Órdenes y Cobros (${patientOrders.length})`, icon: CreditCard },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activePatientTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActivePatientTab(tab.id as any)}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black border shrink-0 transition-all btn-haptic ${
+                    isActive
+                      ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
+                      : 'bg-[var(--bg-primary)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activePatientTab === 'historial' && (
+            <UnifiedTimelineTab
+              items={unifiedTimelineItems}
+              patientName={selectedPatient.name}
+              patientTaxId={selectedPatient.tax_id}
+              patientPhone={selectedPatient.phone}
+              clinicName={currentTenant?.name || 'Rendo Salud'}
+              isLoading={isLoadingRecord}
+              accentColor="sky"
+              onStartNewConsultation={() => {
+                resetConsultationDraft();
+                setIsConsulting(true);
+              }}
+              onDuplicatePrescription={(rx) => {
+                setRxMedications(rx.medications);
+                setRxInstructions(rx.instructions);
+                setIsConsulting(true);
+              }}
+            />
+          )}
+
+          {activePatientTab === 'ficha' && (
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm space-y-4 text-xs">
+              <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">
+                <div>
+                  <h3 className="text-sm font-black text-[var(--text-primary)]">
+                    Antecedentes Personales, Alergias y Ficha Médica Base
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Datos permanentes visibles en todas las especialidades de este paciente
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveMedicalAlerts}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black"
+                >
+                  <Save className="w-3.5 h-3.5" /> Guardar Ficha
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-[var(--text-secondary)] mb-1">Grupo Sanguíneo ABO/Rh</label>
+                  <select
+                    value={bloodTypeDraft}
+                    onChange={(e) => setBloodTypeDraft(e.target.value)}
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-xl px-3 py-2 font-bold"
+                  >
+                    {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bt) => (
+                      <option key={bt} value={bt}>{bt}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-[var(--text-secondary)] mb-1">Alergias Medicamentosas</label>
+                  <input
+                    type="text"
+                    value={allergiesDraft}
+                    onChange={(e) => setAllergiesDraft(e.target.value)}
+                    placeholder="Ej: Penicilina, AINEs o Negadas"
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-xl px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[var(--text-secondary)] mb-1">Patologías Crónicas</label>
+                  <input
+                    type="text"
+                    value={chronicDraft}
+                    onChange={(e) => setChronicDraft(e.target.value)}
+                    placeholder="Ej: HTA, DM2, Asma..."
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-xl px-3 py-2"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activePatientTab === 'galeria' && (
+            <PatientMediaGalleryTab
+              entityId={selectedPatient.id}
+              tenantId={tenantId}
+              actor={effectiveActor}
+              patientName={selectedPatient.name}
+              accentColor="sky"
+            />
+          )}
+
+          {activePatientTab === 'ordenes' && (
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm space-y-3 text-xs">
+              <h3 className="text-sm font-black text-[var(--text-primary)]">
+                Órdenes Clínicas Enviadas a Caja POS y Kanban
+              </h3>
+              {patientOrders.length === 0 ? (
+                <p className="py-8 text-center text-[var(--text-secondary)]">
+                  Este paciente aún no tiene órdenes enviadas a Caja POS.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {patientOrders.map((ord: any) => {
+                    const paid = ord.status === 'paid' || ord.status === 'completed' || ord.metadata?.payment_status === 'paid';
+                    return (
+                      <div key={ord.id} className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]/40 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-black text-[var(--text-primary)]">
+                            {ord.document_number} · {ord.metadata?.title || 'Orden Médica'}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {new Date(ord.created_at).toLocaleDateString('es-VE', { timeZone: 'America/Caracas' })}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-black text-emerald-600">
+                            ${Number(ord.total_amount || 0).toFixed(2)}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${paid ? 'bg-emerald-500/15 text-emerald-600' : 'bg-amber-500/15 text-amber-600'}`}>
+                            {paid ? 'Pagado' : 'Pendiente en Caja'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* CINTILLO DE ALERTAS MÉDICAS (ALERGIAS Y PATOLOGÍAS CRÓNICAS) + BARRA DE TRIAJE Y SIGNOS VITALES */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Cintillo de Alertas Médicas Editable en Vivo */}
@@ -1124,9 +1602,10 @@ export default function ClinicaMultiEspecialidadPage() {
               </label>
               <input
                 type="number"
-                value={vitals.systolic}
+                placeholder="120"
+                value={vitals.systolic || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, systolic: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, systolic: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1137,9 +1616,10 @@ export default function ClinicaMultiEspecialidadPage() {
               </label>
               <input
                 type="number"
-                value={vitals.diastolic}
+                placeholder="80"
+                value={vitals.diastolic || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, diastolic: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, diastolic: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1150,9 +1630,10 @@ export default function ClinicaMultiEspecialidadPage() {
               </label>
               <input
                 type="number"
-                value={vitals.heartRate}
+                placeholder="75"
+                value={vitals.heartRate || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, heartRate: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, heartRate: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1164,9 +1645,10 @@ export default function ClinicaMultiEspecialidadPage() {
               <input
                 type="number"
                 step="0.1"
-                value={vitals.temperature}
+                placeholder="36.5"
+                value={vitals.temperature || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, temperature: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, temperature: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1177,9 +1659,10 @@ export default function ClinicaMultiEspecialidadPage() {
               </label>
               <input
                 type="number"
-                value={vitals.spo2}
+                placeholder="98"
+                value={vitals.spo2 || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, spo2: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, spo2: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1191,9 +1674,10 @@ export default function ClinicaMultiEspecialidadPage() {
               <input
                 type="number"
                 step="0.1"
-                value={vitals.weightKg}
+                placeholder="65.0"
+                value={vitals.weightKg || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, weightKg: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, weightKg: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1204,9 +1688,10 @@ export default function ClinicaMultiEspecialidadPage() {
               </label>
               <input
                 type="number"
-                value={vitals.heightCm}
+                placeholder="165"
+                value={vitals.heightCm || ''}
                 onChange={(e) =>
-                  setVitals((v) => ({ ...v, heightCm: Number(e.target.value) }))
+                  setVitals((v) => ({ ...v, heightCm: Number(e.target.value) || 0 }))
                 }
                 className="mt-0.5 w-full text-xs font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2.5 py-1.5 text-[var(--text-primary)]"
               />
@@ -1726,6 +2211,10 @@ export default function ClinicaMultiEspecialidadPage() {
           </div>
         </div>
       </div>
+      </>
+      )}
+      </>
+      )}
 
       {/* MODAL PARA CREAR PACIENTE NUEVO */}
       {isNewPatientModalOpen && (
@@ -2009,6 +2498,17 @@ export default function ClinicaMultiEspecialidadPage() {
           </div>
         </div>
       )}
+
+        {/* MODAL DE CONFIRMACIÓN / VINCULACIÓN DE PACIENTE DE LA CITA */}
+      <PatientLinkConfirmModal
+        isOpen={Boolean(pendingApptToLink)}
+        onClose={() => setPendingApptToLink(null)}
+        appointment={pendingApptToLink}
+        patients={patients}
+        accentColor="sky"
+        onConfirmLink={handleConfirmLinkAndAttend}
+        onCreateAndLink={handleCreateAndLinkAttend}
+      />
 
       {/* MODAL DE IMPRESIÓN Y WHATSAPP DE RÉCIPE DE 2 COLUMNAS */}
       <PrescriptionPrintModal

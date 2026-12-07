@@ -383,9 +383,9 @@ body {
   .btn-ghost, .btn-danger, nav, header, button,
   .lucide, select, input { display: none !important; }
 
-  @page { margin: 0; size: 80mm 297mm; }
+  @page { margin: 10mm; size: auto; }
 
-  body {
+  body[data-print-mode="ticket"] {
     background: white !important;
     color: black !important;
     width: 80mm !important;
@@ -394,6 +394,12 @@ body {
     padding: 0 !important;
     margin: 0 !important;
   }
+
+  body:not([data-print-mode="ticket"]) {
+    background: white !important;
+    color: black !important;
+  }
+
   .print-only, .print-ticket {
     display: block !important;
     width: 100% !important;

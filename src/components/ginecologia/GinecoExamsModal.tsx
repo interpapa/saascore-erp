@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import { X, Printer, Save, FileText, Microscope, Activity, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   BETHESDA_2014_CATEGORIES,
@@ -57,30 +58,31 @@ export function GinecoExamsModal({
   onSaveExams,
 }: Props) {
   const [activeTab, setActiveTab] = useState<TabKey>('citologia');
+  const printSheetRef = useRef<HTMLDivElement>(null);
 
   const [examsData, setExamsData] = useState<GinecoExamsData>({
     cytologySampleDate: new Date().toISOString().split('T')[0],
     cytologySampleType: 'Cervical Exo/Endo',
     cytologyAdequacy: 'Satisfactoria (Zona de transformación presente)',
     cytologyBethesdaCode: 'NILM',
-    cytologyMicroorganisms: ['Lactobacillus sp. (Flora bacilar fisiológica normal)'],
-    cytologyObservations: 'Células escamosas superficiales e intermedias maduras.',
+    cytologyMicroorganisms: [],
+    cytologyObservations: '',
 
     biopsyDate: new Date().toISOString().split('T')[0],
     biopsyLocation: 'Cuello Uterino (Cérvix)',
-    biopsyPathologyResult: 'Cervicitis crónica inespecífica. Negativo para neoplasia.',
-    biopsyPathologist: 'Dr. Patólogo / Laboratorio Central',
+    biopsyPathologyResult: '',
+    biopsyPathologist: '',
 
     mammoDate: new Date().toISOString().split('T')[0],
     mammoBiradsCode: '1',
-    mammoFindings: 'Patrón fibroglandular simétrico bilateral sin masas ni calcificaciones pleomórficas.',
+    mammoFindings: '',
     mammoAxillaryLymphNodes: 'Axilas libres de adenopatías sospechosas',
 
     dexaDate: new Date().toISOString().split('T')[0],
-    dexaSpineTScore: -0.8,
-    dexaFemurTScore: -0.5,
+    dexaSpineTScore: 0,
+    dexaFemurTScore: 0,
     dexaDiagnosis: 'Normal',
-    dexaTreatmentNotes: 'Dieta adecuada en lácteos y exposición solar moderada.',
+    dexaTreatmentNotes: '',
   });
 
   if (!isOpen) return null;
@@ -107,7 +109,7 @@ export function GinecoExamsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div ref={printSheetRef} className="relative w-full max-w-4xl bg-card border border-border rounded-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Cabecera */}
         <div className="px-6 py-4 border-b border-border bg-gradient-to-r from-purple-500/10 via-pink-500/5 to-transparent flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -121,9 +123,9 @@ export function GinecoExamsModal({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 print:hidden">
             <button
-              onClick={() => window.print()}
+              onClick={() => printElementAsLetter(printSheetRef.current, `Exámenes Ginecológicos - ${patientName}`)}
               type="button"
               className="p-2 rounded-xl text-slate-500 hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
@@ -140,7 +142,7 @@ export function GinecoExamsModal({
         </div>
 
         {/* Barra de Pestañas Himego: Citologías / Biopsias / Mamografías / Densitometrías */}
-        <div className="px-6 pt-3 border-b border-border bg-slate-50 dark:bg-slate-900/50 flex gap-2 overflow-x-auto">
+        <div className="px-6 pt-3 border-b border-border bg-slate-50 dark:bg-slate-900/50 flex gap-2 overflow-x-auto print:hidden">
           {[
             { key: 'citologia', label: '1. Citologías (Bethesda)' },
             { key: 'biopsia', label: '2. Biopsias' },

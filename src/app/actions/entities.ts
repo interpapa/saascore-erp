@@ -8,6 +8,7 @@ import { assertModuleEnabled } from '@/lib/core/kernel/moduleRegistry';
 import { createKernelJournalEntry } from '@/lib/core/kernel/ledgerKernel';
 import { revalidatePath } from 'next/cache';
 import { isValidUUID, isTemporaryId } from '@/lib/core/uuid';
+import { findBestPatientMatch } from '@/lib/core/patientIdentity';
 
 function safeRevalidate(path: string) {
   try {
@@ -34,13 +35,14 @@ export interface CreateEntityInput {
   address?: string | null;
   status?: string;
   metadata?: Record<string, unknown>;
+  allowDuplicate?: boolean;
 }
 
 export async function createEntityAction(
   input: CreateEntityInput,
   tenantId: string,
   actor: ActionActor
-): Promise<{ success: boolean; entity?: any; error?: string; errorCode?: string; dbDiagnostic?: any }> {
+): Promise<{ success: boolean; entity?: any; reusedExisting?: boolean; error?: string; errorCode?: string; dbDiagnostic?: any }> {
   try {
     const securityCheck = await validateUserTenantAccess(actor, tenantId);
     if (!securityCheck.authorized) {
@@ -50,6 +52,27 @@ export async function createEntityAction(
 
     if (!tenantId || !input.name) {
       return { success: false, error: 'Empresa y Nombre son campos requeridos.', errorCode: 'VALIDATION_FAILED' };
+    }
+
+    // Deduplicación automática segura por Cédula/RIF para clientes/pacientes
+    if (input.type === 'customer' && !input.allowDuplicate && (input.tax_id || input.phone)) {
+      const { data: existingCustomers } = await supabaseAdmin
+        .from('entities')
+        .select('id, tenant_id, type, name, email, phone, tax_id, address, status, metadata, created_at, updated_at')
+        .eq('tenant_id', tenantId)
+        .in('type', ['customer', 'patient'])
+        .is('deleted_at', null)
+        .limit(1000);
+
+      const match = findBestPatientMatch(existingCustomers || [], {
+        taxId: input.tax_id,
+        phone: input.phone,
+        name: input.name,
+      });
+
+      if (match && match.matchBy === 'tax_id') {
+        return { success: true, entity: match.entity, reusedExisting: true };
+      }
     }
 
     const insertRecord = {
@@ -773,6 +796,134 @@ export async function toggleEntityHistoryAction(
     return { success: true, hasHistory: enabled };
   } catch (err: any) {
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Unifica una ficha duplicada de paciente/cliente dentro de la ficha principal,
+ * reasignando citas, documentos, evoluciones médicas, adjuntos y metadata clínica,
+ * y aplicando soft-delete sobre el registro duplicado.
+ */
+export async function mergeDuplicateEntitiesAction(
+  primaryEntityId: string,
+  duplicateEntityId: string,
+  tenantId: string,
+  actor: ActionActor
+): Promise<{ success: boolean; error?: string }> {
+  'use server';
+  try {
+    const securityCheck = await validateUserTenantAccess(actor, tenantId);
+    if (!securityCheck.authorized) {
+      return { success: false, error: securityCheck.error || 'Acceso denegado.' };
+    }
+
+    if (
+      !isValidUUID(primaryEntityId) ||
+      !isValidUUID(duplicateEntityId) ||
+      primaryEntityId === duplicateEntityId
+    ) {
+      return { success: false, error: 'IDs de fichas inválidos o idénticos.' };
+    }
+
+    const { data: rows, error: fetchErr } = await supabaseAdmin
+      .from('entities')
+      .select('id, tenant_id, name, phone, email, tax_id, metadata')
+      .eq('tenant_id', tenantId)
+      .in('id', [primaryEntityId, duplicateEntityId]);
+
+    if (fetchErr || !rows || rows.length < 2) {
+      return { success: false, error: 'No se encontraron ambas fichas en esta empresa.' };
+    }
+
+    const primary = rows.find((r) => r.id === primaryEntityId)!;
+    const duplicate = rows.find((r) => r.id === duplicateEntityId)!;
+
+    const pMeta = (primary.metadata || {}) as Record<string, any>;
+    const dMeta = (duplicate.metadata || {}) as Record<string, any>;
+
+    const mergeArray = (a: unknown, b: unknown) => [
+      ...(Array.isArray(a) ? a : []),
+      ...(Array.isArray(b) ? b : []),
+    ];
+
+    const mergedMetadata = {
+      ...dMeta,
+      ...pMeta,
+      clinical_encounters: mergeArray(pMeta.clinical_encounters, dMeta.clinical_encounters),
+      gineco_encounters: mergeArray(pMeta.gineco_encounters, dMeta.gineco_encounters),
+      vitals_history: mergeArray(pMeta.vitals_history, dMeta.vitals_history),
+      records: mergeArray(pMeta.records, dMeta.records),
+      merged_from_ids: [...(Array.isArray(pMeta.merged_from_ids) ? pMeta.merged_from_ids : []), duplicateEntityId],
+    };
+
+    // 1. Reasignar registros relacionados sin pérdida
+    await supabaseAdmin
+      .from('appointments')
+      .update({ client_id: primaryEntityId, client_name: primary.name })
+      .eq('tenant_id', tenantId)
+      .eq('client_id', duplicateEntityId);
+
+    await supabaseAdmin
+      .from('documents')
+      .update({ entity_id: primaryEntityId })
+      .eq('tenant_id', tenantId)
+      .eq('entity_id', duplicateEntityId);
+
+    try {
+      await supabaseAdmin
+        .from('entity_records')
+        .update({ entity_id: primaryEntityId })
+        .eq('tenant_id', tenantId)
+        .eq('entity_id', duplicateEntityId);
+    } catch {}
+
+    try {
+      await supabaseAdmin
+        .from('entity_attachments')
+        .update({ entity_id: primaryEntityId })
+        .eq('tenant_id', tenantId)
+        .eq('entity_id', duplicateEntityId);
+    } catch {}
+
+    // 2. Actualizar ficha principal con datos faltantes
+    await supabaseAdmin
+      .from('entities')
+      .update({
+        phone: primary.phone || duplicate.phone || null,
+        email: primary.email || duplicate.email || null,
+        tax_id: primary.tax_id || duplicate.tax_id || null,
+        metadata: mergedMetadata,
+      })
+      .eq('id', primaryEntityId)
+      .eq('tenant_id', tenantId);
+
+    // 3. Soft-delete de ficha duplicada
+    await supabaseAdmin
+      .from('entities')
+      .update({
+        status: 'inactive',
+        deleted_at: new Date().toISOString(),
+        metadata: { ...dMeta, merged_into: primaryEntityId },
+      })
+      .eq('id', duplicateEntityId)
+      .eq('tenant_id', tenantId);
+
+    await writeAuditLog({
+      tenant_id: tenantId,
+      actor_email: actor.email,
+      actor_role: actor.role,
+      action: 'entity.merged',
+      target_type: 'entity',
+      target_id: primaryEntityId,
+      metadata: { duplicateEntityId, duplicateName: duplicate.name },
+    });
+
+    safeRevalidate('/clientes');
+    safeRevalidate('/clinica');
+    safeRevalidate('/ginecologia');
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Error unificando fichas.' };
   }
 }
 

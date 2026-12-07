@@ -65,6 +65,10 @@ export function ClientDrawer({
     currentTenant?.active_modules || (currentTenant?.metadata as { active_modules?: string[] })?.active_modules,
     'ginecologia'
   );
+  const isClinicaModuleActive = isModuleActive(
+    currentTenant?.active_modules || (currentTenant?.metadata as { active_modules?: string[] })?.active_modules,
+    'clinica'
+  );
   const [dentalChart, setDentalChart] = useState<DentalChart | undefined>(undefined);
   const [isDentalLoading, setIsDentalLoading] = useState(false);
   const [isDentalSaving, setIsDentalSaving] = useState(false);
@@ -72,20 +76,26 @@ export function ClientDrawer({
 
   // Historial a demanda: se activa por cliente mediante botón para mantener fichas limpias
   const [isHistoryEnabled, setIsHistoryEnabled] = useState<boolean>(() => {
+    const meta = (client?.metadata as any) || {};
     return Boolean(
-      (client?.metadata as any)?.has_history ||
-      (client?.metadata as any)?.has_clinical_history ||
-      (client?.metadata as any)?.clinical_history
+      meta.has_history ||
+      meta.has_clinical_history ||
+      meta.clinical_history ||
+      (Array.isArray(meta.clinical_encounters) && meta.clinical_encounters.length > 0) ||
+      meta.gineco_profile
     );
   });
 
   useEffect(() => {
     if (client) {
+      const meta = (client.metadata as any) || {};
       setIsHistoryEnabled(
         Boolean(
-          (client.metadata as any)?.has_history ||
-          (client.metadata as any)?.has_clinical_history ||
-          (client.metadata as any)?.clinical_history
+          meta.has_history ||
+          meta.has_clinical_history ||
+          meta.clinical_history ||
+          (Array.isArray(meta.clinical_encounters) && meta.clinical_encounters.length > 0) ||
+          meta.gineco_profile
         )
       );
     }
@@ -482,11 +492,26 @@ export function ClientDrawer({
                   onClose();
                   router.push(`/ginecologia?client_id=${client.id}`);
                 }}
-                className="px-2.5 py-2 rounded-xl bg-pink-500/10 hover:bg-pink-500/20 text-pink-600 dark:text-pink-400 text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-pink-500/20 btn-haptic col-span-2 sm:col-span-1"
+                className="px-2.5 py-2 rounded-xl bg-pink-500/10 hover:bg-pink-500/20 text-pink-600 dark:text-pink-400 text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-pink-500/20 btn-haptic"
                 title="Abrir Estación Gineco-Obstétrica"
               >
                 <Baby size={14} />
                 <span>Gineco</span>
+              </button>
+            )}
+
+            {isClinicaModuleActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  router.push(`/clinica?client_id=${client.id}`);
+                }}
+                className="px-2.5 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 text-xs font-bold transition-all flex items-center justify-center gap-1.5 border border-sky-500/20 btn-haptic"
+                title="Abrir Expediente Clínico Multi-Especialidad"
+              >
+                <Stethoscope size={14} />
+                <span>Expediente</span>
               </button>
             )}
           </div>

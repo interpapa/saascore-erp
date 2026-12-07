@@ -119,6 +119,16 @@
   - Toda matemática de costo promedio ponderado invoca `calculateAVCO({ ... })` con `AVCOCalculationInput` y lee `.newStock` / `.newAverageCost`.
   - Usar `--surface-subtle` mapeado a `--color-muted` y `<StatusBadge>` / `<PageHeader>` como sistema visual único.
 
+### 3.7 "Impresión médica a 80mm, signos vitales ficticios pre-llenados y fuga clínica al cambiar de paciente"
+* **El Error (2026-12-07):**
+  1. `globals.css` imponía `@page { size: 80mm 297mm }` y `body { width: 80mm }` de manera global, encogiendo récipes, ecos, laboratorios y reposos médicos a ancho de ticketera POS.
+  2. `/clinica` y `/ginecologia` inicializaban formularios con valores médicos "normales" inventados (`120/80`, `FC 74`, `Hb 12.4`, `isPregnant: true`) y `/clinica` no limpiaba SOAP/vitales/récipe al cambiar de paciente ni leía `entity_records`/`entity_attachments`.
+  3. `/ginecologia` leía `appt.entity_id` en lugar de `appt.client_id` (desconectando las citas de hoy) y carecía de selector visual para agregar `sessionProcedures` hacia Caja POS.
+* **Regla Preventiva:**
+  - Los tickets térmicos usan `data-print-mode="ticket"` y los documentos médicos usan `printElementAsLetter(...)` (Carta/A4 aislado en iframe).
+  - Ningún signo vital, laboratorio o fórmula obstétrica puede pre-llenarse con datos ficticios ni quedar sin resetear al cambiar de paciente.
+  - Todo módulo que consuma `getAppointmentsAction` debe leer `appt.client_id` / `appt.client_name` y ofrecer `PatientLinkConfirmModal` si la cita viene sin ficha.
+
 ---
 
 ## ⚡ CATEGORÍA 4: PROTOCOLO DE APRENDIZAJE VIVO (CÓMO REGISTRAR UN NUEVO ERROR)

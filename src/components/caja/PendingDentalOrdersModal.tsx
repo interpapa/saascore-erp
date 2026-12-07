@@ -27,7 +27,7 @@ export function PendingDentalOrdersModal({
       src === 'odontologia' ||
       (!src && d?.metadata?.payment_status === 'pending_cashier');
     const isClinica = src === 'clinica';
-    const isGineco = src === 'ginecologia';
+    const isGineco = src === 'ginecologia' || src === 'ginecologia_surgery';
     return isDental || isClinica || isGineco || d?.metadata?.payment_status === 'pending_cashier';
   });
 

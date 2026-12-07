@@ -97,6 +97,9 @@ export async function getClinicalPatientRecordAction(
   vitals_history: ClinicalVitalsEntry[];
   specialties_state: Record<string, any>;
   clinical_encounters: ClinicalEncounterRecord[];
+  entity_records?: any[];
+  attachments?: any[];
+  orders?: any[];
   record?: {
     medical_profile: ClinicalMedicalProfile;
     vitals_history: ClinicalVitalsEntry[];
@@ -173,6 +176,55 @@ export async function getClinicalPatientRecordAction(
       ? meta.clinical_encounters
       : [];
 
+    // Unificación aditiva: leer también entity_records, entity_attachments y órdenes POS del paciente
+    let entity_records: any[] = Array.isArray(meta.records) ? meta.records : [];
+    try {
+      const { data: recRows, error: recErr } = await supabaseAdmin
+        .from('entity_records')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .eq('entity_id', patientId)
+        .neq('record_type', 'dental_chart')
+        .is('deleted_at', null)
+        .order('record_date', { ascending: false })
+        .limit(200);
+      if (!recErr && Array.isArray(recRows)) {
+        entity_records = recRows;
+      }
+    } catch {}
+
+    let attachments: any[] = Array.isArray(meta.attachments) ? meta.attachments : [];
+    try {
+      const { data: attRows, error: attErr } = await supabaseAdmin
+        .from('entity_attachments')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .eq('entity_id', patientId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (!attErr && Array.isArray(attRows)) {
+        attachments = attRows;
+      }
+    } catch {}
+
+    let orders: any[] = [];
+    try {
+      const { data: docRows } = await supabaseAdmin
+        .from('documents')
+        .select('id, document_number, type, status, total_amount, metadata, created_at')
+        .eq('tenant_id', tenantId)
+        .eq('entity_id', patientId)
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (Array.isArray(docRows)) {
+        orders = docRows.filter((d: any) => {
+          const src = d.metadata?.source || '';
+          return ['clinica', 'ginecologia', 'ginecologia_surgery'].includes(src);
+        });
+      }
+    } catch {}
+
     return {
       success: true,
       patient: {
@@ -187,6 +239,9 @@ export async function getClinicalPatientRecordAction(
       vitals_history,
       specialties_state,
       clinical_encounters,
+      entity_records,
+      attachments,
+      orders,
       record: {
         medical_profile,
         vitals_history,
@@ -215,6 +270,7 @@ export async function saveClinicalEncounterAction(
   tenantId: string,
   payload: {
     patientId: string;
+    appointmentId?: string;
     specialtyId: string;
     doctorId?: string;
     doctorName: string;
@@ -386,6 +442,17 @@ export async function saveClinicalEncounterAction(
       };
     }
 
+    // Si viene de una cita en Agenda, marcarla completada automáticamente
+    if (payload.appointmentId && isValidUUID(payload.appointmentId)) {
+      try {
+        await supabaseAdmin
+          .from('appointments')
+          .update({ status: 'completed' })
+          .eq('id', payload.appointmentId)
+          .eq('tenant_id', tenantId);
+      } catch {}
+    }
+
     await writeAuditLog({
       tenant_id: tenantId,
       actor_email: actor.email,
@@ -432,6 +499,8 @@ export async function dispatchClinicalOrderToPOSAction(
     specialtyName: string;
     doctorId?: string;
     doctorName: string;
+    doctorCommissionPercent?: number;
+    appointmentId?: string;
     items: Array<{
       id: string;
       code: string;
@@ -543,6 +612,8 @@ export async function dispatchClinicalOrderToPOSAction(
       specialty_name: payload.specialtyName,
       doctor_id: payload.doctorId,
       doctor_name: payload.doctorName,
+      doctor_commission_percent: payload.doctorCommissionPercent ?? 0,
+      appointment_id: payload.appointmentId,
       patient_name: payload.patientName,
       cart_lines: cartLines,
       items: cartLines.map((line) => ({
@@ -586,6 +657,16 @@ export async function dispatchClinicalOrderToPOSAction(
         success: false,
         error: docErr?.message || 'Error al despachar la orden médica a Caja POS.',
       };
+    }
+
+    if (payload.appointmentId && isValidUUID(payload.appointmentId)) {
+      try {
+        await supabaseAdmin
+          .from('appointments')
+          .update({ status: 'completed' })
+          .eq('id', payload.appointmentId)
+          .eq('tenant_id', tenantId);
+      } catch {}
     }
 
     await writeAuditLog({

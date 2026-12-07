@@ -38,6 +38,7 @@ export type ModuleId =
   | 'grooming'
   | 'suscripciones'
   | 'produccion'
+  | 'ai_scribe'
   | 'config' 
   | 'admin';
 
@@ -292,6 +293,13 @@ export const MODULE_CATALOG: Record<ModuleId, ModuleDefinition> = {
     category: 'operaciones',
     description: 'Formulación y listas de materiales (BOM), escandallos, cálculo de costo unitario y transformación automática de inventario.',
     dependencies: ['inventario'],
+  },
+  ai_scribe: {
+    id: 'ai_scribe',
+    name: 'Escriba Clínico IA por Voz',
+    category: 'operaciones',
+    description: 'Asistente IA para escuchar consultas gineco-obstétricas, generar SOAP, CIE-10, récipe y sugerir servicios a cobrar.',
+    dependencies: ['ginecologia'],
   },
 };
 

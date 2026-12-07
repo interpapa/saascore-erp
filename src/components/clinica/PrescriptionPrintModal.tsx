@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useRef } from 'react';
+import { printElementAsLetter } from '@/lib/core/clinicalPrint';
 import {
   X,
   Printer,
@@ -53,6 +54,8 @@ export function PrescriptionPrintModal({
   labOrders,
   specialtyState,
 }: PrescriptionPrintModalProps) {
+  const printSheetRef = useRef<HTMLDivElement>(null);
+
   if (!isOpen) return null;
 
   const specialtyConfig =
@@ -64,28 +67,27 @@ export function PrescriptionPrintModal({
   });
 
   const isOphthalmology = specialtyId === 'med_oftalmologia';
+  const hasOptometryData = Boolean(specialtyState?.od || specialtyState?.oi || specialtyState?.dpMm);
   const od = specialtyState?.od || {
-    avSc: '20/40',
-    avCc: '20/20',
-    sphere: -1.25,
-    cylinder: -0.5,
-    axis: 90,
+    avSc: '',
+    avCc: '',
+    sphere: 0,
+    cylinder: 0,
+    axis: 0,
     add: 0,
   };
   const oi = specialtyState?.oi || {
-    avSc: '20/30',
-    avCc: '20/20',
-    sphere: -1.0,
-    cylinder: -0.25,
-    axis: 85,
+    avSc: '',
+    avCc: '',
+    sphere: 0,
+    cylinder: 0,
+    axis: 0,
     add: 0,
   };
-  const dpMm = specialtyState?.dpMm ?? 62;
+  const dpMm = specialtyState?.dpMm ?? '';
 
   const handlePrint = () => {
-    if (typeof window !== 'undefined') {
-      window.print();
-    }
+    printElementAsLetter(printSheetRef.current, `Récipe Médico - ${patientName}`);
   };
 
   const handleSendWhatsApp = () => {
@@ -111,10 +113,10 @@ export function PrescriptionPrintModal({
       lines.push('', `🧪 *ÓRDENES DE LABORATORIO / PARACLÍNICOS:*`, labOrders);
     }
 
-    if (isOphthalmology) {
+    if (isOphthalmology && hasOptometryData) {
       lines.push(
         '',
-        `👓 *FÓRMULA ÓPTICA DE LENTES (DIP: ${dpMm} mm):*`,
+        `👓 *FÓRMULA ÓPTICA DE LENTES (DIP: ${dpMm || '—'} mm):*`,
         `• *OD:* Esf ${od.sphere} | Cil ${od.cylinder} | Eje ${od.axis}° | ADD +${od.add}`,
         `• *OI:* Esf ${oi.sphere} | Cil ${oi.cylinder} | Eje ${oi.axis}° | ADD +${oi.add}`
       );
@@ -174,7 +176,7 @@ export function PrescriptionPrintModal({
         </div>
 
         {/* Lienzo de Impresión de 2 Columnas */}
-        <div className="p-6 sm:p-8 bg-white text-slate-900 space-y-6">
+        <div ref={printSheetRef} className="p-6 sm:p-8 bg-white text-slate-900 space-y-6">
           {/* Encabezado Institucional */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b-2 border-slate-800 pb-4">
             <div>
@@ -266,8 +268,8 @@ export function PrescriptionPrintModal({
             </div>
           </div>
 
-          {/* Tabla de Fórmula de Lentes OD/OI (Solo si es Oftalmología) */}
-          {isOphthalmology && (
+          {/* Tabla de Fórmula de Lentes OD/OI (Solo si es Oftalmología y se registraron medidas) */}
+          {isOphthalmology && hasOptometryData && (
             <div className="rounded-xl border-2 border-cyan-600/30 bg-cyan-50/40 p-4">
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-2">

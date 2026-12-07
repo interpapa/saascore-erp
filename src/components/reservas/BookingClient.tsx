@@ -886,6 +886,14 @@ export default function BookingClient({
   
   const [customerFullName, setCustomerFullName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [customerTaxId, setCustomerTaxId] = useState('');
+
+  const isMedicalTenant = Boolean(
+    Array.isArray((tenant as any)?.active_modules || tenant?.metadata?.active_modules) &&
+    ((tenant as any)?.active_modules || tenant?.metadata?.active_modules).some((m: string) =>
+      ['clinica', 'ginecologia', 'odontologia', 'cardiologia', 'pediatria', 'dermatologia', 'traumatologia', 'oftalmologia'].includes(m) || m.startsWith('med_')
+    )
+  );
   
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -893,12 +901,14 @@ export default function BookingClient({
       const savedFirst = localStorage.getItem('rendo_client_firstname');
       const savedLast = localStorage.getItem('rendo_client_lastname');
       const savedPhone = localStorage.getItem('rendo_client_phone');
+      const savedTaxId = localStorage.getItem('rendo_client_taxid');
       if (savedFull) {
         setCustomerFullName(savedFull);
       } else if (savedFirst || savedLast) {
         setCustomerFullName([savedFirst, savedLast].filter(Boolean).join(' '));
       }
       if (savedPhone) setCustomerPhone(savedPhone);
+      if (savedTaxId) setCustomerTaxId(savedTaxId);
     }
   }, []);
 
@@ -1082,8 +1092,13 @@ export default function BookingClient({
 
   const handleConfirm = async () => {
     const trimmedFull = customerFullName.trim();
-    if (!selectedTime || !trimmedFull || !customerPhone || !selectedBarber) {
-      setErrorMessage('Por favor, completa todos los campos (Nombre completo y Teléfono).');
+    const trimmedTaxId = customerTaxId.trim();
+    if (!selectedTime || !trimmedFull || !customerPhone || !selectedBarber || (isMedicalTenant && !trimmedTaxId)) {
+      setErrorMessage(
+        isMedicalTenant
+          ? 'Por favor, completa todos los campos (Nombre, Cédula/Documento y Teléfono).'
+          : 'Por favor, completa todos los campos (Nombre completo y Teléfono).'
+      );
       return;
     }
     
@@ -1112,6 +1127,7 @@ export default function BookingClient({
       firstName: firstName,
       lastName: lastName,
       phone: customerPhone,
+      taxId: customerTaxId.trim(),
       durationMinutes: selectedService?.durationMinutes || 60,
       timezoneOffset: clientTzOffset,
       price: selectedBarberPrice || selectedService?.basePrice || 0,
@@ -1185,6 +1201,9 @@ export default function BookingClient({
         localStorage.setItem('rendo_client_firstname', firstName);
         localStorage.setItem('rendo_client_lastname', lastName);
         localStorage.setItem('rendo_client_phone', customerPhone);
+        if (customerTaxId.trim()) {
+          localStorage.setItem('rendo_client_taxid', customerTaxId.trim());
+        }
 
         // Notificar en vivo e instantáneamente a cualquier pestaña abierta del calendario
         try {
@@ -2124,6 +2143,19 @@ export default function BookingClient({
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                        Cédula / Documento de Identidad {isMedicalTenant ? '*' : '(Opcional)'}
+                      </label>
+                      <input 
+                        type="text" 
+                        required={isMedicalTenant}
+                        placeholder="Ej: V-18452123" 
+                        value={customerTaxId}
+                        onChange={(e) => setCustomerTaxId(e.target.value)}
+                        className="w-full bg-slate-50 rounded-xl px-4 py-3.5 text-base font-semibold text-slate-900 border border-slate-200 outline-none placeholder:text-slate-400 focus:bg-white focus:border-slate-400 focus:ring-2 focus:ring-slate-300 transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                         Teléfono / WhatsApp *
                       </label>
                       <input 
@@ -2159,12 +2191,12 @@ export default function BookingClient({
                     </div>
                   )}
                   <button
-                    disabled={!selectedTime || !customerFullName || !customerPhone || isSubmitting || !!successMessage}
+                    disabled={!selectedTime || !customerFullName || !customerPhone || (isMedicalTenant && !customerTaxId.trim()) || isSubmitting || !!successMessage}
                     onClick={handleConfirm}
                     className="w-full sm:w-auto sm:min-w-[280px] disabled:bg-slate-200 disabled:text-slate-400 disabled:opacity-70 py-4 px-8 rounded-2xl font-black text-lg transition-all flex justify-center items-center gap-2 shadow-md hover:scale-[1.01] active:scale-[0.99]"
-                    style={selectedTime && customerFullName && customerPhone ? { backgroundColor: appliedBtn, color: btnTextColor } : {}}
+                    style={selectedTime && customerFullName && customerPhone && (!isMedicalTenant || customerTaxId.trim()) ? { backgroundColor: appliedBtn, color: btnTextColor } : {}}
                   >
-                    {isSubmitting ? 'Procesando...' : !selectedTime ? 'Selecciona una hora' : (!customerFullName || !customerPhone) ? 'Ingresa tus datos' : 'Confirmar Reserva'}
+                    {isSubmitting ? 'Procesando...' : !selectedTime ? 'Selecciona una hora' : (!customerFullName || !customerPhone || (isMedicalTenant && !customerTaxId.trim())) ? 'Ingresa tus datos' : 'Confirmar Reserva'}
                   </button>
                 </section>
               </div>
@@ -2179,12 +2211,12 @@ export default function BookingClient({
                 </div>
               )}
               <button
-                disabled={!selectedTime || !customerFullName || !customerPhone || isSubmitting || !!successMessage}
+                disabled={!selectedTime || !customerFullName || !customerPhone || (isMedicalTenant && !customerTaxId.trim()) || isSubmitting || !!successMessage}
                 onClick={handleConfirm}
                 className="w-full disabled:bg-slate-200 disabled:text-slate-400 disabled:opacity-70 py-4 rounded-2xl font-black text-lg transition-all flex justify-center items-center gap-2 shadow-md active:scale-[0.99]"
-                style={selectedTime && customerFullName && customerPhone ? { backgroundColor: appliedBtn, color: btnTextColor } : {}}
+                style={selectedTime && customerFullName && customerPhone && (!isMedicalTenant || customerTaxId.trim()) ? { backgroundColor: appliedBtn, color: btnTextColor } : {}}
               >
-                {isSubmitting ? 'Procesando...' : !selectedTime ? 'Selecciona una hora' : (!customerFullName || !customerPhone) ? 'Ingresa tus datos' : 'Confirmar Reserva'}
+                {isSubmitting ? 'Procesando...' : !selectedTime ? 'Selecciona una hora' : (!customerFullName || !customerPhone || (isMedicalTenant && !customerTaxId.trim())) ? 'Ingresa tus datos' : 'Confirmar Reserva'}
               </button>
             </div>
           </div>
