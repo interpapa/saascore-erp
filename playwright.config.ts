@@ -59,7 +59,7 @@ export default defineConfig({
     {
       name: 'Mobile (iPhone 14 Viewport)',
       dependencies: ['setup'],
-      testMatch: /.*(visual_full_flow|contabilidad_niif|agenda_reservas_clientes).*\.spec\.ts/,
+      testMatch: /.*(visual_full_flow|contabilidad_niif|agenda_reservas_clientes|salud_y_rutas_completas).*\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         ...(useLocalChromeChannel ? { channel: 'chrome' } : {}),

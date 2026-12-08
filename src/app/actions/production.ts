@@ -695,8 +695,8 @@ export async function executeProductionOrderAction(
         subtotal_amount: totalProductionCost,
         tax_amount: 0,
         total_amount: totalProductionCost,
-        notes: payload.notes || `Fabricación de ${batches} lote(s) de ${recipe.name}`,
         metadata: {
+          notes: payload.notes || `Fabricación de ${batches} lote(s) de ${recipe.name}`,
           recipe_id: recipe.id,
           recipe_name: recipe.name,
           finished_product_id: finishedItemId,
@@ -851,7 +851,7 @@ export async function getProductionOrdersAction(
 
     const { data: docs, error } = await supabaseAdmin
       .from('documents')
-      .select('id, tenant_id, document_number, total_amount, status, notes, metadata, created_at')
+      .select('id, tenant_id, document_number, total_amount, status, metadata, created_at')
       .eq('tenant_id', tenantId)
       .eq('type', 'production_order')
       .order('created_at', { ascending: false });
@@ -878,7 +878,7 @@ export async function getProductionOrdersAction(
         materials_consumed: meta.materials_consumed || [],
         produced_at: meta.produced_at || d.created_at,
         operator_name: meta.operator_name || 'Operador',
-        notes: d.notes || null,
+        notes: meta.notes || null,
         metadata: meta
       };
     });

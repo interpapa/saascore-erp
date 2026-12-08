@@ -32,6 +32,27 @@ export async function getModulePricingConfigAction<T = any>(
       .maybeSingle();
 
     if (error) {
+      const isMissingTable =
+        error.code === 'PGRST205' ||
+        error.code === '42P01' ||
+        error.message?.includes('entity_records');
+
+      if (isMissingTable) {
+        const { data: tenantRow } = await supabaseAdmin
+          .from('tenants')
+          .select('metadata')
+          .eq('id', tenantId)
+          .maybeSingle();
+        const storedPricing = (tenantRow?.metadata as any)?.module_pricing?.[moduleType];
+        if (storedPricing && typeof storedPricing === 'object') {
+          return {
+            success: true,
+            config: { ...DEFAULT_CONFIGS[moduleType], ...storedPricing } as T,
+          };
+        }
+        return { success: true, config: DEFAULT_CONFIGS[moduleType] as T };
+      }
+
       console.error('[getModulePricingConfigAction Error]:', error);
     }
 
@@ -64,7 +85,7 @@ export async function saveModulePricingConfigAction(
 
     const recordType = `module_config_${moduleType}`;
 
-    const { data: existing } = await supabaseAdmin
+    const { data: existing, error: existingErr } = await supabaseAdmin
       .from('entity_records')
       .select('id')
       .eq('tenant_id', tenantId)
@@ -72,7 +93,32 @@ export async function saveModulePricingConfigAction(
       .limit(1)
       .maybeSingle();
 
-    if (existing?.id) {
+    const isMissingTable =
+      existingErr?.code === 'PGRST205' ||
+      existingErr?.code === '42P01' ||
+      existingErr?.message?.includes('entity_records');
+
+    if (isMissingTable) {
+      const { data: tenantRow, error: tErr } = await supabaseAdmin
+        .from('tenants')
+        .select('metadata')
+        .eq('id', tenantId)
+        .single();
+      if (tErr) return { success: false, error: tErr.message };
+      const currentMeta = (tenantRow?.metadata || {}) as Record<string, any>;
+      const updatedMeta = {
+        ...currentMeta,
+        module_pricing: {
+          ...(currentMeta.module_pricing || {}),
+          [moduleType]: config,
+        },
+      };
+      const { error: saveMetaErr } = await supabaseAdmin
+        .from('tenants')
+        .update({ metadata: updatedMeta })
+        .eq('id', tenantId);
+      if (saveMetaErr) return { success: false, error: saveMetaErr.message };
+    } else if (existing?.id) {
       const { error } = await supabaseAdmin
         .from('entity_records')
         .update({ metadata: config })

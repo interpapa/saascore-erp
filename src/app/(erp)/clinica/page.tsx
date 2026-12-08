@@ -1238,26 +1238,31 @@ export default function ClinicaMultiEspecialidadPage() {
             return (
               <div
                 key={spec.id}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 border cursor-pointer select-none ${
+                className={`inline-flex items-center gap-1 rounded-xl text-xs font-bold transition-all shrink-0 border select-none ${
                   isActive
                     ? 'text-white shadow-sm border-transparent'
                     : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-color)] hover:text-[var(--text-primary)]'
                 }`}
                 style={isActive ? { backgroundColor: spec.color } : undefined}
-                onClick={() => setActiveSpecialtyId(spec.id)}
               >
-                {customPhoto ? (
-                  <img
-                    src={customPhoto}
-                    alt={spec.shortName}
-                    className="w-4 h-4 rounded-full object-cover shrink-0 border border-white/40"
-                  />
-                ) : customEmoji ? (
-                  <span className="text-sm leading-none shrink-0">{customEmoji}</span>
-                ) : (
-                  <IconComp className="w-4 h-4 shrink-0" />
-                )}
-                <span>{spec.shortName}</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveSpecialtyId(spec.id)}
+                  className="inline-flex items-center gap-1.5 pl-3 pr-1 py-1.5 rounded-l-xl cursor-pointer"
+                >
+                  {customPhoto ? (
+                    <img
+                      src={customPhoto}
+                      alt={spec.shortName}
+                      className="w-4 h-4 rounded-full object-cover shrink-0 border border-white/40"
+                    />
+                  ) : customEmoji ? (
+                    <span className="text-sm leading-none shrink-0">{customEmoji}</span>
+                  ) : (
+                    <IconComp className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{spec.shortName}</span>
+                </button>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1265,7 +1270,8 @@ export default function ClinicaMultiEspecialidadPage() {
                     handleOpenCustomizeSpec(spec);
                   }}
                   title={`Editar emoji o foto para ${spec.name}`}
-                  className={`p-1 rounded-md transition-colors ${
+                  aria-label={`Personalizar ${spec.shortName}`}
+                  className={`mr-1 p-1 rounded-md transition-colors ${
                     isActive
                       ? 'hover:bg-white/20 text-white/80 hover:text-white'
                       : 'hover:bg-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

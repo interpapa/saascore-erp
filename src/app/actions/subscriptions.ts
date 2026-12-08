@@ -242,7 +242,7 @@ export async function getSubscriptionsAction(
     const { data: docs, error } = await supabaseAdmin
       .from('documents')
       .select(`
-        id, tenant_id, type, status, total_amount, notes, metadata, created_at, updated_at, entity_id,
+        id, tenant_id, type, status, total_amount, metadata, created_at, updated_at, entity_id,
         entity:entities (id, name, phone, email)
       `)
       .eq('tenant_id', tenantId)
@@ -283,7 +283,7 @@ export async function getSubscriptionsAction(
         price_usd: Number(d.total_amount) || Number(meta.price_usd) || 0,
         sessions_used: Number(meta.sessions_used) || 0,
         max_sessions: meta.max_sessions || null,
-        notes: d.notes || null,
+        notes: meta.notes || null,
         created_at: d.created_at,
         updated_at: d.updated_at,
         metadata: meta
@@ -378,6 +378,7 @@ export async function createSubscriptionAction(
       actual_type: 'subscription',
       subscription_status: 'active',
       status: 'active',
+      notes: input.notes || null,
       payment_history: [
         {
           id: `pay-${Date.now()}`,
@@ -400,7 +401,6 @@ export async function createSubscriptionAction(
         subtotal_amount: priceUSD,
         tax_amount: 0,
         total_amount: priceUSD,
-        notes: input.notes || null,
         metadata: initialMetadata
       })
       .select()
@@ -418,7 +418,6 @@ export async function createSubscriptionAction(
           subtotal_amount: priceUSD,
           tax_amount: 0,
           total_amount: priceUSD,
-          notes: input.notes || null,
           metadata: initialMetadata
         })
         .select()

@@ -278,6 +278,16 @@ export default function EstadisticasPage() {
     load();
   }, [load]);
 
+  const fmtMoney = useCallback((n: number): string => {
+    const rate = metrics.exchangeRate > 0 ? metrics.exchangeRate : 0;
+    if (displayCurrency === 'VES' && rate > 0) {
+      const bs = (n || 0) * rate;
+      if (Math.abs(bs) >= 1_000_000) return `Bs. ${(bs / 1_000_000).toFixed(2)}M`;
+      return `Bs. ${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    return fmt(n);
+  }, [displayCurrency, metrics.exchangeRate]);
+
   /* ─────────────────────────────────────────────
      Exportación Ejecutiva a CSV (Fáctica)
   ───────────────────────────────────────────── */
@@ -339,16 +349,6 @@ export default function EstadisticasPage() {
       </div>
     );
   }
-
-  const fmtMoney = useCallback((n: number): string => {
-    const rate = metrics.exchangeRate > 0 ? metrics.exchangeRate : 0;
-    if (displayCurrency === 'VES' && rate > 0) {
-      const bs = (n || 0) * rate;
-      if (Math.abs(bs) >= 1_000_000) return `Bs. ${(bs / 1_000_000).toFixed(2)}M`;
-      return `Bs. ${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    }
-    return fmt(n);
-  }, [displayCurrency, metrics.exchangeRate]);
 
   const maxBucketAmount = Math.max(...metrics.buckets.map((b) => b.amount), 1);
 
