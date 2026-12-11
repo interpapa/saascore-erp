@@ -23,6 +23,7 @@ import { runFuzzingHostileDataTests } from './fuzzing_data_qa';
 import { runFacturacionDigitalSENIAT2026Tests } from './18_facturacion_digital_seniat2026.test';
 import { runAPMTelemetriaSRETests } from './19_apm_telemetria_sre.test';
 import { runIntegracionContabilidadRealTests } from './20_integracion_y_contabilidad_real.test';
+import { runCardiologiaHimegoTests } from './21_cardiologia_himego.test';
 
 async function main() {
   console.log('====================================================');
@@ -51,6 +52,7 @@ async function main() {
     { name: '18. Facturación Digital SENIAT Providencia SNAT/2026/00093', fn: runFacturacionDigitalSENIAT2026Tests },
     { name: '19. APM Telemetría, Latencia & Confiabilidad SRE', fn: runAPMTelemetriaSRETests },
     { name: '20. Integración Real Zero-Trust, PUC NIIF & Contabilidad', fn: runIntegracionContabilidadRealTests },
+    { name: '21. Cardiología Dedicada (Himego, CDSS & Matriz Médica)', fn: runCardiologiaHimegoTests },
   ];
 
   let passed = 0;

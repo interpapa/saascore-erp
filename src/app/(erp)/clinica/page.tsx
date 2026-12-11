@@ -75,6 +75,7 @@ import { PrescriptionPrintModal } from '@/components/clinica/PrescriptionPrintMo
 import { UnifiedTimelineTab, UnifiedTimelineItem } from '@/components/clinica/UnifiedTimelineTab';
 import { PatientMediaGalleryTab } from '@/components/clinica/PatientMediaGalleryTab';
 import { PatientLinkConfirmModal, UnlinkedAppointmentContext } from '@/components/clinica/PatientLinkConfirmModal';
+import { MedicalControlTowerView } from '@/components/clinica/MedicalControlTowerView';
 import { getAppointmentsAction, updateAppointmentMetadataAction } from '@/app/actions/appointments';
 import { getLocalDateStringCaracas, formatAppointmentTime } from '@/lib/calendario/calendarDateUtils';
 import { normalizePersonName, normalizePhoneLast10, normalizeTaxId } from '@/lib/core/patientIdentity';
@@ -149,6 +150,7 @@ export default function ClinicaMultiEspecialidadPage() {
       const normalized = (specParam.startsWith('med_') ? specParam : `med_${specParam}`) as MedicalSpecialtyId;
       if (MEDICAL_SPECIALTIES_MAP[normalized]) {
         setActiveSpecialtyId(normalized);
+        setClinicaViewMode('consultorio');
         return;
       }
     }
@@ -248,6 +250,12 @@ export default function ClinicaMultiEspecialidadPage() {
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
   const [patientSearch, setPatientSearch] = useState('');
   const [isPatientDropdownOpen, setIsPatientDropdownOpen] = useState(false);
+
+  // Flujo de Torre de Control Policlínica vs Consultorio Ambulatorio
+  const isManagerRole = ['owner', 'manager', 'superadmin', 'admin'].includes(String(session?.role || '').toLowerCase());
+  const [clinicaViewMode, setClinicaViewMode] = useState<'control' | 'medicos' | 'trazabilidad' | 'consultorio'>(() =>
+    specParam ? 'consultorio' : isManagerRole ? 'control' : 'consultorio'
+  );
 
   // Flujo limpio de Expediente por Tabs vs Nueva Consulta
   const [activePatientTab, setActivePatientTab] = useState<'historial' | 'ficha' | 'galeria' | 'ordenes'>('historial');
@@ -410,7 +418,13 @@ export default function ClinicaMultiEspecialidadPage() {
         });
         const finalDocs = medicalDocs.length > 0 ? medicalDocs : empList;
         setDoctors(finalDocs);
-        setSelectedDoctorId((prev) => prev || finalDocs[0].id);
+        setSelectedDoctorId((prev) => {
+          if (prev && finalDocs.some((d: any) => d.id === prev)) return prev;
+          const byEmail = finalDocs.find(
+            (d: any) => d.email && session?.userEmail && d.email.toLowerCase() === session.userEmail.toLowerCase()
+          );
+          return byEmail?.id || finalDocs[0].id;
+        });
       }
 
       if (
@@ -484,23 +498,46 @@ export default function ClinicaMultiEspecialidadPage() {
     }
   }, [selectedPatient?.id, loadPatientClinicalRecord, resetConsultationDraft]);
 
-  // Procedimientos de la especialidad activa combinados con precios personalizados
+  // Procedimientos de la especialidad activa combinados con precios personalizados y matriz por médico
   const specialtyProcedures: MedicalProcedureDefinition[] = useMemo(() => {
     const baseList = mergeTenantMedicalServices(tenantItems, activeSpecialtyId);
-    return baseList.map((proc) => ({
+    const docCfg = (selectedDoctor as any)?.metadata?.doctor_config || {};
+    const allowedCodes: string[] = Array.isArray(docCfg.allowed_procedure_codes)
+      ? docCfg.allowed_procedure_codes
+      : [];
+    const doctorPrices: Record<string, number> = docCfg.custom_procedure_prices || {};
+
+    const filtered = allowedCodes.length > 0
+      ? baseList.filter((p) => allowedCodes.includes(p.code) || allowedCodes.includes(p.id))
+      : baseList;
+
+    return filtered.map((proc) => ({
       ...proc,
       defaultPriceUSD:
         customPricesUSD[proc.id] !== undefined
           ? customPricesUSD[proc.id]
+          : typeof doctorPrices[proc.code] === 'number'
+          ? doctorPrices[proc.code]
           : proc.defaultPriceUSD,
     }));
-  }, [tenantItems, activeSpecialtyId, customPricesUSD]);
+  }, [tenantItems, activeSpecialtyId, customPricesUSD, selectedDoctor]);
 
-  // Filtrado de pacientes en el buscador
+  // Filtrado de pacientes en el buscador (respetando visibilidad del médico si no es gerencia)
   const filteredPatients = useMemo(() => {
+    const docCfg = (selectedDoctor as any)?.metadata?.doctor_config || {};
+    const restrictScope = !isManagerRole && docCfg.patient_scope === 'assigned_only' && selectedDoctor?.id;
+    const baseList = restrictScope
+      ? patients.filter((p: any) => {
+          const prof = p.metadata?.medical_profile || {};
+          if (prof.primary_doctor_id === selectedDoctor?.id || prof.last_attended_by_id === selectedDoctor?.id) return true;
+          const encs = Array.isArray(p.metadata?.clinical_encounters) ? p.metadata.clinical_encounters : [];
+          return encs.some((e: any) => e?.doctorId === selectedDoctor?.id);
+        })
+      : patients;
+
     const q = patientSearch.trim().toLowerCase();
-    if (!q) return patients.slice(0, 30);
-    return patients
+    if (!q) return baseList.slice(0, 30);
+    return baseList
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
@@ -508,7 +545,7 @@ export default function ClinicaMultiEspecialidadPage() {
           (p.phone || '').toLowerCase().includes(q)
       )
       .slice(0, 30);
-  }, [patients, patientSearch]);
+  }, [patients, patientSearch, isManagerRole, selectedDoctor]);
 
   // Filtrado de CIE-10 de la especialidad activa
   const filteredCie10List = useMemo(() => {
@@ -905,8 +942,65 @@ export default function ClinicaMultiEspecialidadPage() {
         raw: r,
       }));
 
-    return [...encounterItems, ...recordItems];
-  }, [clinicalEncounters, entityRecords]);
+    const pMeta = ((selectedPatient as any)?.metadata || {}) as Record<string, any>;
+    const cardioEncs: UnifiedTimelineItem[] = (Array.isArray(pMeta.cardio_encounters) ? pMeta.cardio_encounters : [])
+      .filter((c: any) => c?.id && !encounterItems.some((e) => e.id === c.id))
+      .map((c: any) => ({
+        id: c.id,
+        dateIso: c.createdAt || new Date().toISOString(),
+        category: 'encounter',
+        categoryLabel: 'Cardiología',
+        specialtyId: 'med_cardiologia',
+        specialtyLabel: 'Cardiología',
+        title: c.chiefComplaint || 'Consulta Cardiológica',
+        doctorName: c.doctorName,
+        summary: c.soap?.subjective || c.soap?.objective || c.soap?.plan || '',
+        diagnosis: c.soap?.assessment || '',
+        cie10Code: c.soap?.cie10Code || '',
+        vitalsSummary: c.vitals?.bloodPressure ? `PA: ${c.vitals.bloodPressure} · FC: ${c.vitals.heartRate || '—'} lpm` : undefined,
+        soap: c.soap,
+        prescription: c.prescription,
+        procedures: c.selectedProcedures,
+        raw: c,
+      }));
+
+    const cardioStudies: UnifiedTimelineItem[] = (Array.isArray(pMeta.cardio_studies) ? pMeta.cardio_studies : [])
+      .map((s: any) => ({
+        id: s.id,
+        dateIso: s.createdAt || new Date().toISOString(),
+        category: s.studyType === 'lab' ? 'lab' : 'ultrasound',
+        categoryLabel: s.studyLabel || 'Estudio Cardiológico',
+        specialtyId: 'med_cardiologia',
+        specialtyLabel: 'Cardiología',
+        title: s.title || s.studyLabel || 'Estudio Cardiovascular',
+        doctorName: s.doctorName,
+        summary: s.conclusion || s.summary || '',
+        raw: s,
+      }));
+
+    const ginecoEncs: UnifiedTimelineItem[] = (Array.isArray(pMeta.gineco_encounters) ? pMeta.gineco_encounters : [])
+      .filter((g: any) => g?.id && !encounterItems.some((e) => e.id === g.id) && !recordItems.some((r) => r.id === g.id))
+      .map((g: any) => ({
+        id: g.id,
+        dateIso: g.createdAt || g.created_at || new Date().toISOString(),
+        category: 'encounter',
+        categoryLabel: 'Ginecología',
+        specialtyId: 'med_ginecologia',
+        specialtyLabel: 'Ginecología',
+        title: g.chiefComplaint || 'Consulta Gineco-Obstétrica',
+        doctorName: g.doctorName,
+        summary: g.soap?.subjective || g.soap?.objective || '',
+        diagnosis: g.soap?.assessment || '',
+        cie10Code: g.soap?.cie10Code || '',
+        soap: g.soap,
+        prescription: g.prescription,
+        raw: g,
+      }));
+
+    return [...encounterItems, ...cardioEncs, ...cardioStudies, ...ginecoEncs, ...recordItems].sort(
+      (a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime()
+    );
+  }, [clinicalEncounters, entityRecords, selectedPatient]);
 
   // Atender cita desde Agenda del Día
   const handleAttendAppointment = (appt: any) => {
@@ -978,38 +1072,98 @@ export default function ClinicaMultiEspecialidadPage() {
     }
   };
 
+  const activeTenantModules: string[] = useMemo(
+    () =>
+      (currentTenant?.active_modules && currentTenant.active_modules.length > 0
+        ? currentTenant.active_modules
+        : (tenantMeta.active_modules as string[])) || [],
+    [currentTenant?.active_modules, tenantMeta.active_modules]
+  );
+
   return (
     <div className="min-h-screen bg-[var(--bg-secondary)] text-[var(--text-primary)] p-3 sm:p-6 space-y-5">
       {!selectedPatient ? (
-        /* ESTADO 1: RECEPCIÓN DEL DÍA (BUSCADOR + AGENDA HOY, SIN FORMULARIOS ABIERTOS) */
+        /* ESTADO 1: TORRE DE CONTROL POLICLÍNICA + CONSULTORIO AMBULATORIO */
         <div className="max-w-6xl mx-auto space-y-5">
-          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div
-                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-md shrink-0"
-                style={{ backgroundColor: activeSpecialtyConfig.color }}
+          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-md shrink-0"
+                  style={{ backgroundColor: activeSpecialtyConfig.color }}
+                >
+                  <Stethoscope className="w-6 h-6" />
+                </div>
+                <div>
+                  <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--text-primary)]">
+                    Clínica Médica — Torre de Control & Policlínico
+                  </h1>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Gestiona módulos activos, estadísticas médicas, matriz de procedimientos por doctor y trazabilidad de pacientes.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewPatientModalOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow-sm transition-all btn-haptic"
               >
-                <Stethoscope className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-lg sm:text-xl font-black tracking-tight text-[var(--text-primary)]">
-                  Clínica Médica & Historiales Unificados
-                </h1>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Selecciona un paciente citado hoy o búscalo por nombre o cédula para abrir su expediente.
-                </p>
-              </div>
+                <Plus className="w-4 h-4" /> Nuevo Paciente
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsNewPatientModalOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow-sm transition-all btn-haptic"
-            >
-              <Plus className="w-4 h-4" /> Nuevo Paciente
-            </button>
+
+            {/* Navegación principal de /clinica */}
+            <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-[var(--border-color)]">
+              {[
+                { id: 'control' as const, label: 'Torre de Control & Estadísticas' },
+                { id: 'medicos' as const, label: 'Médicos & Procedimientos' },
+                { id: 'trazabilidad' as const, label: 'Pacientes & Trazabilidad' },
+                { id: 'consultorio' as const, label: 'Consultorio Ambulatorio' },
+              ].map((tab) => {
+                const isActive = clinicaViewMode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setClinicaViewMode(tab.id)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-black border shrink-0 transition-all ${
+                      isActive
+                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                        : 'bg-[var(--bg-secondary)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {clinicaViewMode !== 'consultorio' ? (
+            <MedicalControlTowerView
+              mode={clinicaViewMode}
+              tenantId={tenantId}
+              actor={effectiveActor}
+              activeModules={activeTenantModules}
+              doctors={doctors}
+              patients={patients}
+              canManageDoctors={isManagerRole}
+              onRefreshData={loadInitialStationData}
+              onOpenPatientExpediente={(pat, tab) => {
+                setSelectedPatient(pat);
+                setActiveAppointmentId(null);
+                setIsConsulting(false);
+                setActivePatientTab(tab || 'historial');
+              }}
+              onSwitchToConsultorio={(specId) => {
+                if (specId && MEDICAL_SPECIALTIES_MAP[specId as MedicalSpecialtyId]) {
+                  setActiveSpecialtyId(specId as MedicalSpecialtyId);
+                }
+                setClinicaViewMode('consultorio');
+              }}
+            />
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Buscador de pacientes */}
             <div className="lg:col-span-7 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-5 shadow-sm space-y-4">
               <div className="flex items-center justify-between">
@@ -1132,6 +1286,7 @@ export default function ClinicaMultiEspecialidadPage() {
               )}
             </div>
           </div>
+          )}
         </div>
       ) : (
       <>

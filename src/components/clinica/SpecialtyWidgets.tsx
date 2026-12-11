@@ -156,39 +156,62 @@ export function SpecialtyWidgets({
   // 1. MEDICINA GENERAL E INTERNA
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   if (specialtyId === 'med_general') {
-    const systemsExam: Record<string, { status: 'Normal' | 'Hallazgo'; notes: string }> =
+    const systemsExam: Record<string, { status: 'No evaluado' | 'Normal' | 'Hallazgo'; notes: string }> =
       specialtyState.systemsExam || {};
-    const capillaryGlucose = Number(specialtyState.capillaryGlucose ?? 92);
+    const capillaryGlucose = specialtyState.capillaryGlucose !== undefined ? Number(specialtyState.capillaryGlucose) : 0;
     const fastingState = specialtyState.fastingState || 'Ayunas';
 
-    const handleSystemToggle = (sysKey: string, defaultNote: string, nextStatus: 'Normal' | 'Hallazgo') => {
-      const existing = systemsExam[sysKey] || { status: 'Normal', notes: defaultNote };
+    const handleSystemToggle = (
+      sysKey: string,
+      defaultNote: string,
+      nextStatus: 'No evaluado' | 'Normal' | 'Hallazgo'
+    ) => {
+      const existing = systemsExam[sysKey] || { status: 'No evaluado', notes: '' };
       updateField('systemsExam', {
         ...systemsExam,
         [sysKey]: {
           status: nextStatus,
-          notes: existing.notes || defaultNote,
+          notes:
+            nextStatus === 'Normal'
+              ? existing.notes || defaultNote
+              : nextStatus === 'No evaluado'
+              ? ''
+              : existing.notes,
         },
       });
     };
 
-    const handleSystemNoteChange = (sysKey: string, defaultNote: string, notes: string) => {
-      const existing = systemsExam[sysKey] || { status: 'Normal', notes: defaultNote };
+    const handleMarkAllNormal = () => {
+      const next: Record<string, { status: 'Normal'; notes: string }> = {};
+      for (const sys of GENERAL_SYSTEMS) {
+        next[sys.key] = {
+          status: 'Normal',
+          notes: systemsExam[sys.key]?.notes || sys.defaultNote,
+        };
+      }
+      updateField('systemsExam', next);
+    };
+
+    const handleSystemNoteChange = (sysKey: string, _defaultNote: string, notes: string) => {
+      const existing = systemsExam[sysKey] || { status: 'No evaluado', notes: '' };
       updateField('systemsExam', {
         ...systemsExam,
         [sysKey]: {
           ...existing,
+          status: existing.status === 'No evaluado' && notes.trim() ? 'Normal' : existing.status,
           notes,
         },
       });
     };
 
     const glucoseStatus =
-      capillaryGlucose >= 126
+      capillaryGlucose <= 0
+        ? { label: 'Sin medir', color: 'text-slate-500 bg-slate-500/10 border-slate-500/20' }
+        : capillaryGlucose >= 126
         ? { label: 'Hiperglucemia / Rango Diabético', color: 'text-rose-600 bg-rose-500/10 border-rose-500/30' }
         : capillaryGlucose >= 100
         ? { label: 'Prediabetes / Glucemia Alterada', color: 'text-amber-600 bg-amber-500/10 border-amber-500/30' }
-        : capillaryGlucose > 0 && capillaryGlucose < 70
+        : capillaryGlucose < 70
         ? { label: 'Hipoglucemia (<70 mg/dL)', color: 'text-rose-600 bg-rose-500/10 border-rose-500/30' }
         : { label: 'Normoglucemia', color: 'text-emerald-600 bg-emerald-500/10 border-emerald-500/30' };
 
@@ -295,8 +318,9 @@ export function SpecialtyWidgets({
                   type="number"
                   min={20}
                   max={600}
-                  value={capillaryGlucose}
-                  onChange={(e) => updateField('capillaryGlucose', Number(e.target.value))}
+                  placeholder="--"
+                  value={capillaryGlucose || ''}
+                  onChange={(e) => updateField('capillaryGlucose', Number(e.target.value) || 0)}
                   className="w-20 text-base font-bold bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-lg px-2 py-1 text-[var(--text-primary)]"
                 />
                 <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${glucoseStatus.color}`}>
@@ -309,24 +333,29 @@ export function SpecialtyWidgets({
 
         {/* Checklist Interactivo de Examen Físico por Sistemas */}
         <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-4">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <Stethoscope className="w-5 h-5 text-sky-500" />
               <h4 className="text-sm font-bold text-[var(--text-primary)]">
                 Checklist de Examen Físico por Sistemas
               </h4>
             </div>
-            <span className="text-xs text-[var(--text-secondary)]">
-              Marca Normal o Hallazgo Patológico por segmento
-            </span>
+            <button
+              type="button"
+              onClick={handleMarkAllNormal}
+              className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors"
+            >
+              ✓ Marcar todo normal
+            </button>
           </div>
 
           <div className="space-y-3">
             {GENERAL_SYSTEMS.map((sys) => {
               const current = systemsExam[sys.key] || {
-                status: 'Normal',
-                notes: sys.defaultNote,
+                status: 'No evaluado',
+                notes: '',
               };
+              const isNormal = current.status === 'Normal';
               const isAbnormal = current.status === 'Hallazgo';
               return (
                 <div
@@ -334,6 +363,8 @@ export function SpecialtyWidgets({
                   className={`rounded-lg border p-3 transition-all ${
                     isAbnormal
                       ? 'border-amber-500/40 bg-amber-500/5'
+                      : isNormal
+                      ? 'border-emerald-500/30 bg-emerald-500/5'
                       : 'border-[var(--border-color)] bg-[var(--bg-secondary)]/40'
                   }`}
                 >
@@ -344,9 +375,20 @@ export function SpecialtyWidgets({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => handleSystemToggle(sys.key, sys.defaultNote, 'No evaluado')}
+                        className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-all ${
+                          !isNormal && !isAbnormal
+                            ? 'bg-slate-600 text-white shadow-sm'
+                            : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] border border-[var(--border-color)]'
+                        }`}
+                      >
+                        No evaluado
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleSystemToggle(sys.key, sys.defaultNote, 'Normal')}
                         className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${
-                          !isAbnormal
+                          isNormal
                             ? 'bg-emerald-500 text-white shadow-sm'
                             : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] border border-[var(--border-color)]'
                         }`}
@@ -370,7 +412,7 @@ export function SpecialtyWidgets({
                     type="text"
                     value={current.notes}
                     onChange={(e) => handleSystemNoteChange(sys.key, sys.defaultNote, e.target.value)}
-                    placeholder={`Descripción de ${sys.label}...`}
+                    placeholder={`Sin registro aún (${sys.label})...`}
                     className="w-full text-xs bg-[var(--bg-primary)] border border-[var(--border-color)] rounded-lg px-3 py-1.5 text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
                   />
                 </div>
@@ -389,46 +431,45 @@ export function SpecialtyWidgets({
   if (specialtyId === 'med_cardiologia' || (specialtyId as string) === 'cardiologia') {
     const cardState = specialtyState.cardiology || specialtyState || {};
     const ecg = cardState.ecg || {
-      ritmo: 'Sinusal',
-      hr: vitals.heartRate || 75,
-      prMs: 160,
-      qrsMs: 85,
-      qtcMs: 410,
-      ejeQrs: 'Normal (0° a +90°)',
-      stSegment: 'Normal / Isoeléctrico',
-      conclusiones: 'Trazado electrocardiográfico sin alteraciones del ritmo ni signos agudos de isquemia.',
+      ritmo: '',
+      hr: vitals.heartRate || 0,
+      prMs: 0,
+      qrsMs: 0,
+      qtcMs: 0,
+      ejeQrs: '',
+      stSegment: '',
+      conclusiones: '',
     };
 
     const echo = cardState.echo || {
-      fevi: 60,
-      dstdVi: 48,
-      sivMm: 10,
-      ppviMm: 10,
-      patronDiastolico: 'Normal',
-      valvulas: 'Válvula mitral y aórtica normoinsertas, móviles, sin gradientes ni insuficiencias patológicas.',
-      conclusiones: 'Función sistólica y diastólica biventricular conservada en reposo. Espesores parietales normales.',
+      fevi: 0,
+      dstdVi: 0,
+      sivMm: 0,
+      ppviMm: 0,
+      patronDiastolico: '',
+      valvulas: '',
+      conclusiones: '',
     };
 
     const monitoreo = cardState.monitoreo || {
       tipoEstudio: 'Holter de Arritmia',
       duracionHoras: 24,
-      fcMin: 54,
-      fcMax: 130,
-      fcPromedio: 76,
-      ectopiasSVE: 'Aisladas (< 50 en 24h)',
-      ectopiasVE: 'Ausentes o monomórficas aisladas',
-      pausas: 'No se detectaron pausas significativas > 2.0s',
-      conclusionEstudio: 'Ritmo sinusal sostenido con variabilidad circadiana normal. Sin eventos de taquiarritmia ventricular ni bloqueos AV avanzados.',
-      // Campos MAPA
-      paPromedio24h: '124/78 mmHg',
-      cargaDiurna: '15%',
-      cargaNocturna: '10%',
+      fcMin: 0,
+      fcMax: 0,
+      fcPromedio: 0,
+      ectopiasSVE: '',
+      ectopiasVE: '',
+      pausas: '',
+      conclusionEstudio: '',
+      paPromedio24h: '',
+      cargaDiurna: '',
+      cargaNocturna: '',
       patronCircadiano: 'Dipper (caída nocturna normal 10–20%)',
-      conclusionMapa: 'Perfil hemodinámico dentro de límites normales, conservando patrón dipper circadiano.',
+      conclusionMapa: '',
     };
 
-    const nyhaClass = cardState.nyhaClass || 'Clase I (Sin limitación física habitual)';
-    const cvRisk = cardState.cvRisk || 'Bajo (< 5% Framingham)';
+    const nyhaClass = cardState.nyhaClass || 'Clase I (Sin limitación de actividad física ordinaria)';
+    const cvRisk = cardState.cvRisk || 'Bajo (< 5% Framingham / SCORE)';
 
     const updateEcg = (field: string, val: any) => {
       onChangeSpecialtyState({
@@ -494,9 +535,12 @@ export function SpecialtyWidgets({
             <div>
               <h4 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
                 Estación Cardiológica & Hemodinámica
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-600 dark:text-rose-400">
-                  Dra. María Teresa Vera
-                </span>
+                <a
+                  href="/cardiologia"
+                  className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-rose-600 text-white hover:bg-rose-500 transition-colors"
+                >
+                  Abrir Módulo Completo /cardiologia →
+                </a>
               </h4>
               <p className="text-xs text-[var(--text-secondary)]">
                 Registro de ECG de 12 derivaciones, Ecocardiograma Doppler, MAPA y Holter de arritmia.
@@ -512,10 +556,10 @@ export function SpecialtyWidgets({
             </div>
             <div className="px-3 py-1.5 rounded-xl border border-border bg-[var(--bg-primary)] text-xs font-bold flex items-center gap-2">
               <HeartPulse className="w-3.5 h-3.5 text-rose-500" />
-              <span>FC: <strong className="text-foreground">{vitals.heartRate || 75} lpm</strong></span>
+              <span>FC: <strong className="text-foreground">{vitals.heartRate > 0 ? `${vitals.heartRate} lpm` : '--'}</strong></span>
             </div>
             <div className="px-3 py-1.5 rounded-xl border border-border bg-[var(--bg-primary)] text-xs font-bold">
-              <span>PA: <strong className="text-foreground">{vitals.systolic}/{vitals.diastolic} mmHg</strong></span>
+              <span>PA: <strong className="text-foreground">{vitals.systolic > 0 && vitals.diastolic > 0 ? `${vitals.systolic}/${vitals.diastolic} mmHg` : '--/--'}</strong></span>
             </div>
           </div>
         </div>

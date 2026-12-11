@@ -47,11 +47,14 @@
 * **`status`** `TEXT DEFAULT 'active'`
 * **`deleted_at`** `TIMESTAMPTZ DEFAULT NULL` (Borrado suave / Soft Delete)
 * **`metadata`** `JSONB DEFAULT '{}'::jsonb`:
-  - *Paciente Médico / Odontológico:*
-    - `medical_profile`: `{ bloodType, allergies, chronicConditions, emergencyContact, surgicalHistory }`
-    - `clinical_encounters`: Array cronológico de consultas (`ClinicalEncounterRecord[]`) con `specialtyId`, signos vitales, SOAP, CIE-10 y prescripciones.
+  - *Paciente Médico / Odontológico / Cardiológico / Ginecológico:*
+    - `medical_profile`: `{ bloodType, allergies, chronicConditions, emergencyContact, surgicalHistory, primary_doctor_id?, primary_doctor_name?, last_attended_doctor_id?, last_attended_doctor_name?, last_attended_specialty?, last_attended_at? }`
+    - `clinical_encounters`: Array cronológico de consultas (`ClinicalEncounterRecord[]`) con `specialtyId`, `specialtySnapshot`, signos vitales, SOAP, CIE-10 y prescripciones.
+    - `cardio_profile`, `cardio_encounters`, `cardio_studies`: Expediente dedicado cardiovascular/vascular Himego (`Antecedentes F/P`, `Factores CV`, `Dispositivos`, consultas hemodinámicas `PAM/IMC/SC/PTI`, estudios `ECG`, `Ecocardiograma`, `Eco-Doppler Vascular/MMII/Carotídeo`, `Holter/MAPA`, `Pre-Op`, `Prueba de Esfuerzo`, `Lab`).
     - `specialties_state`: Objeto indexado por `specialtyId` con datos avanzados (odontograma FDI, gestograma obstétrico, etc.).
     - `client_records`: Notas rápidas, archivos adjuntos y documentos emitidos.
+  - *Profesional / Médico (`type: 'employee'`):*
+    - `doctor_config`: `{ specialties?: string[], allowed_procedure_codes?: string[], custom_procedure_prices?: Record<string, number>, patient_scope?: 'all' | 'assigned_only', commission_rate?: number }` (gobernado desde Torre de Control `/clinica`).
   - *Financiero / CRM:*
     - `debt_balance`: Saldo deudor acumulado en USD.
     - `payment_terms_days`: Días de crédito concedidos.

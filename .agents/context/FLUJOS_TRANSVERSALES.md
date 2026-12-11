@@ -105,8 +105,11 @@ sequenceDiagram
 
 1. **Deduplicación e Identidad Única (`patientIdentity.ts` + `booking.ts` + `entities.ts`):**
    - `processBookingAction` y `createEntityAction` normalizan Cédula (`normalizeTaxId`), últimos 10 dígitos de teléfono (`normalizePhoneLast10`) y nombre sin tildes (`normalizePersonName`) para vincular el mismo `entity_id` y evitar fichas duplicadas. `mergeDuplicateEntitiesAction` permite unificar fichas repetidas reasignando citas, documentos, evoluciones y adjuntos.
-2. **Sala de Espera ➔ Confirmación ➔ Expediente de 4 Tabs (`/clinica` y `/ginecologia`):**
+1. **Sala de Espera ➔ Confirmación ➔ Expediente de 4 Tabs (`/clinica`, `/ginecologia` y `/cardiologia`):**
    - Las citas del día (hora local `America/Caracas`) enlazan por `appt.client_id` o abren `PatientLinkConfirmModal`. Al cambiar de paciente se limpian estrictamente borradores SOAP, vitales y servicios en curso.
    - El expediente unificado presenta 4 pestañas (`UnifiedTimelineTab` con filtros de fecha/especialidad/búsqueda, `Ficha Permanente`, `PatientMediaGalleryTab` organizada por fecha/categoría, y `Órdenes Kanban y Cobros`).
-3. **Escriba IA MVP & Cierre Operativo (`/api/ai/gineco-scribe` + Caja POS + Impresión Carta):**
-   - En `/ginecologia` (con módulo `ai_scribe`), `GinecoVoiceScribeBar` graba audio efímero, lo estructura en JSON validado (`GinecoScribeOutputSchema`) y sugiere servicios del catálogo real para enviar órdenes (`ORD-GIN-*` y `QX-*`) a Caja POS, marcando la cita como `completed` e imprimiendo récipes/informes en formato Carta mediante `printElementAsLetter` sin alterar el ticket térmico `80mm` (`ReceiptModal`).
+3. **Torre de Control Policlínica (`/clinica`) y Gobernanza Médico-Procedimiento:**
+   - Para `owner` y `manager`, `/clinica` abre la Torre de Control consolidada (`getMedicalControlTowerAction`) con KPIs por especialidad/médico, matriz de permisos (`doctor_config.allowed_procedure_codes`, precios personalizados y `patient_scope`: `'all' | 'assigned_only'`), asignación de médico de cabecera (`assignPatientPrimaryDoctorAction`) y acceso al `Consultorio Ambulatorio`.
+   - `saveClinicalEncounterAction` congela `specialtySnapshot` en cada encuentro y actualiza trazabilidad (`primary_doctor_id`, `last_attended_doctor_id`, `last_attended_specialty`).
+4. **Escribas Clínicos IA (`/api/ai/gineco-scribe` y `/api/ai/cardio-scribe`) ➔ Caja POS ➔ Impresión Carta:**
+   - En `/ginecologia` y `/cardiologia` (con módulo `ai_scribe`), los escribas de voz graban audio efímero, lo estructuran en JSON validado por Zod (`GinecoScribeOutputSchema` / `CardioScribeOutputSchema`) y sugieren procedimientos del catálogo filtrado por médico para enviar órdenes (`ORD-GIN-*`, `QX-*`, `ORD-CAR-*`) a Caja POS, marcando la cita como `completed` e imprimiendo récipes/informes en formato Carta mediante `printElementAsLetter` sin alterar el ticket térmico `80mm` (`ReceiptModal`).

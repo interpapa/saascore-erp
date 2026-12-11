@@ -22,7 +22,7 @@ export type ClinicalDomain =
 
 export const DOMAIN_KEYWORDS: Record<ClinicalDomain, string[]> = {
   cardiologia: [
-    'cardiolog', 'cardio', 'corazon', 'electrocardiograma', 'ecg', 'holter', 'hoymer', 'arritmia', 'mapa', 'ecocardiograma', 'presion arterial', 'tension', 'hipertension'
+    'cardiolog', 'cardio', 'corazon', 'electrocardiograma', 'ecg', 'holter', 'hoymer', 'arritmia', 'mapa', 'ecocardiograma', 'presion arterial', 'tension', 'hipertension', 'doppler', 'carotideo', 'miembros inferiores', 'ergometria', 'esfuerzo', 'preoperatorio cardiovascular'
   ],
   ginecologia: [
     'ginecolog', 'gineco', 'ginelco', 'obstetr', 'prenatal', 'embarazo', 'parto', 'cesarea', 
@@ -148,12 +148,20 @@ export function matchesEmployeeService(emp: any, serviceName: string): boolean {
   }
 
   // 1. Servicios particulares explícitos en metadata.services
-  const svcs = (emp.metadata?.services || []) as Array<{ name?: string }>;
-  if (Array.isArray(svcs) && svcs.some(s => {
-    const sNorm = normalizeServiceText(s.name);
-    return sNorm === target || (sNorm.length > 3 && target.includes(sNorm)) || (target.length > 3 && sNorm.includes(target));
-  })) {
-    return true;
+  const svcs = (emp.metadata?.services || []) as Array<{ name?: string; code?: string }>;
+  const hasExplicitMatrix =
+    Array.isArray(emp.metadata?.doctor_config?.allowed_procedure_codes) &&
+    emp.metadata.doctor_config.allowed_procedure_codes.length > 0;
+
+  if (Array.isArray(svcs) && svcs.length > 0) {
+    const matchesSvc = svcs.some(s => {
+      const sNorm = normalizeServiceText(s.name);
+      return sNorm === target || (sNorm.length > 3 && target.includes(sNorm)) || (target.length > 3 && sNorm.includes(target));
+    });
+    if (matchesSvc) return true;
+    // Si el administrador configuró explícitamente la matriz de procedimientos del médico
+    // y el servicio solicitado no está en su lista de servicios habilitados, excluirlo.
+    if (hasExplicitMatrix) return false;
   }
 
   // 2. Nombre del servicio general configurado

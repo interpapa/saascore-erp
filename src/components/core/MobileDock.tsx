@@ -66,7 +66,7 @@ const ALL_ERP_MODULES: DockItem[] = [
   { id: 'odontologia', label: 'Dental', href: '/odontologia', icon: Stethoscope, category: 'salud' },
   { id: 'ginecologia', label: 'Gineco', href: '/ginecologia', icon: Baby, category: 'salud' },
   { id: 'clinica', label: 'Clínica', href: '/clinica', icon: HeartPulse, category: 'salud' },
-  { id: 'cardiologia', label: 'Cardio', href: '/clinica?spec=cardiologia', icon: Heart, category: 'salud' },
+  { id: 'cardiologia', label: 'Cardio', href: '/cardiologia', icon: Heart, category: 'salud' },
   { id: 'pediatria', label: 'Pediatría', href: '/clinica?spec=pediatria', icon: Baby, category: 'salud' },
   { id: 'dermatologia', label: 'Derma', href: '/clinica?spec=dermatologia', icon: Sparkles, category: 'salud' },
   { id: 'traumatologia', label: 'Trauma', href: '/clinica?spec=traumatologia', icon: Bone, category: 'salud' },

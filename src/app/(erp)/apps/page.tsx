@@ -37,7 +37,7 @@ function getModuleHref(id: string): string {
   if (id === 'config') return '/configuracion';
   if (id === 'ai_scribe') return '/ginecologia';
   if (id === 'med_general') return '/clinica?spec=med_general';
-  if (['cardiologia', 'pediatria', 'dermatologia', 'traumatologia', 'oftalmologia'].includes(id)) {
+  if (['pediatria', 'dermatologia', 'traumatologia', 'oftalmologia'].includes(id)) {
     return '/clinica?spec=' + id;
   }
   return '/' + id;

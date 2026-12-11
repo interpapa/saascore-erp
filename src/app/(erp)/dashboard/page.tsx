@@ -159,7 +159,7 @@ export default function LauncherPage() {
     { 
       id: 'cardiologia', 
       name: 'Cardiología', 
-      href: '/clinica?spec=cardiologia',
+      href: '/cardiologia',
       gradient: 'from-rose-600 to-red-700',
       icon: <Heart className="w-9 h-9 text-white transition-transform duration-350 ease-out group-hover:scale-110" />
     },

@@ -298,8 +298,8 @@ export const MODULE_CATALOG: Record<ModuleId, ModuleDefinition> = {
     id: 'ai_scribe',
     name: 'Escriba Clínico IA por Voz',
     category: 'operaciones',
-    description: 'Asistente IA para escuchar consultas gineco-obstétricas, generar SOAP, CIE-10, récipe y sugerir servicios a cobrar.',
-    dependencies: ['ginecologia'],
+    description: 'Asistente IA para escuchar consultas clínicas (Ginecología / Cardiología), generar SOAP, CIE-10, récipe y sugerir servicios.',
+    dependencies: ['clinica'],
   },
 };
 
@@ -318,8 +318,10 @@ export const DEFAULT_ENABLED_MODULES: ModuleId[] = [
   'franquicias',
   'odontologia',
   'ginecologia',
+  'cardiologia',
   'clinica',
   'med_general',
+  'med_cardiologia',
   'med_pediatria',
   'med_ginecologia',
   'med_dermatologia',

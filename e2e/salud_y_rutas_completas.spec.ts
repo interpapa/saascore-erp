@@ -62,14 +62,28 @@ test.describe('QA Integral de Rutas & Flujos Clínicos (/clinica y /ginecologia)
     guards.assertZeroErrors();
   });
 
-  test('Clínica Médica (/clinica): carga 4 pestañas, limpia selector, abre Cardiología e imprime Récipe Carta', async ({ page, guards }, testInfo) => {
+  test('Clínica Médica (/clinica): Torre de Control, Matriz Médicos, Consultorio Ambulatorio e imprime Récipe Carta', async ({ page, guards }, testInfo) => {
     const isMobile = Boolean(testInfo.project.use.isMobile);
     await page.goto('/clinica');
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
 
     await expect(page.getByText(/Clínica Médica/i).filter({ visible: true }).first()).toBeVisible({ timeout: 15000 });
 
-    // Seleccionar paciente de prueba QA-AUTO
+    // Verificar pestañas de Torre de Control Policlínica
+    const controlTab = page.getByRole('button', { name: /Torre de Control/i }).first();
+    const medicosTab = page.getByRole('button', { name: /Médicos & Procedimientos/i }).first();
+    const trazTab = page.getByRole('button', { name: /Pacientes & Trazabilidad/i }).first();
+    const consultorioTab = page.getByRole('button', { name: /Consultorio Ambulatorio/i }).first();
+
+    if (await controlTab.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await medicosTab.click();
+      await expect(page.getByText(/Staff Médico/i).filter({ visible: true }).first()).toBeVisible({ timeout: 8000 });
+      await trazTab.click();
+      await expect(page.getByText(/Propiedad de Pacientes & Trazabilidad/i).filter({ visible: true }).first()).toBeVisible({ timeout: 8000 });
+      await consultorioTab.click();
+    }
+
+    // Seleccionar paciente de prueba QA-AUTO en Consultorio Ambulatorio
     const selectBtn = page.getByText('QA-AUTO-Cliente Contado').filter({ visible: true }).first();
     if (await selectBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
       await selectBtn.click();
@@ -95,12 +109,6 @@ test.describe('QA Integral de Rutas & Flujos Clínicos (/clinica y /ginecologia)
     await expect(startConsultBtn).toBeVisible({ timeout: 10000 });
     await startConsultBtn.click();
 
-    // Cambiar a Cardiología desde selector de especialidad
-    const cardioTab = page.getByRole('button', { name: /Cardiología$/i }).first();
-    await expect(cardioTab).toBeVisible({ timeout: 10000 });
-    await cardioTab.click();
-    await expect(page.getByText(/Estación Cardiológica/i).filter({ visible: true }).first()).toBeVisible({ timeout: 10000 });
-
     // Abrir modal de Récipe Carta y cerrarlo
     const printBtn = page.getByRole('button', { name: /Previsualizar \/ Imprimir Récipe/i }).first();
     await expect(printBtn).toBeVisible({ timeout: 10000 });
@@ -110,6 +118,60 @@ test.describe('QA Integral de Rutas & Flujos Clínicos (/clinica y /ginecologia)
 
     if (isMobile) {
       await assertNoMobileHorizontalOverflow(page, '/clinica flujo completo (móvil)');
+    }
+
+    guards.assertZeroErrors();
+  });
+
+  test('Cardiología Himego (/cardiologia): carga cockpit, 4 pestañas, cálculos hemodinámicos, Eco-Doppler e IA Scribe', async ({ page, guards }, testInfo) => {
+    const isMobile = Boolean(testInfo.project.use.isMobile);
+    await page.goto('/cardiologia');
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+
+    await expect(page.getByText(/Cardiología & Estudio Vascular/i).filter({ visible: true }).first()).toBeVisible({ timeout: 15000 });
+
+    // Seleccionar paciente de prueba QA-AUTO
+    const selectBtn = page.getByText('QA-AUTO-Cliente Contado').filter({ visible: true }).first();
+    if (await selectBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await selectBtn.click();
+    } else {
+      const searchInput = page.locator('input[placeholder*="Buscar"]').filter({ visible: true }).first();
+      await searchInput.fill('QA-AUTO-Cliente Contado');
+      await page.getByText('QA-AUTO-Cliente Contado').filter({ visible: true }).first().click({ timeout: 10000 });
+    }
+
+    // Verificar 4 pestañas unificadas + Ficha Himego 5 sub-pestañas
+    await expect(page.getByRole('button', { name: /Consultas e Historial/i }).first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('button', { name: /Ficha Permanente/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Imágenes y Estudios/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Órdenes Kanban y POS/i }).first()).toBeVisible();
+
+    await page.getByRole('button', { name: /Ficha Permanente/i }).first().click();
+    await expect(page.getByRole('button', { name: /Antecedentes F\/P/i }).first()).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: /Antecedentes F\/P/i }).first().click();
+    await page.getByRole('button', { name: /Consultas e Historial/i }).first().click();
+
+    // Iniciar Consulta y verificar barra hemodinámica, Eco-Doppler Himego, ECG e IA Scribe
+    const startConsultBtn = page.getByRole('button', { name: /Nueva Consulta/i }).filter({ visible: true }).first();
+    await expect(startConsultBtn).toBeVisible({ timeout: 10000 });
+    await startConsultBtn.click();
+
+    await expect(page.getByText(/Hemodinámica & Antropometría/i).filter({ visible: true }).first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/SC Mosteller/i).filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText(/PTI Devine/i).filter({ visible: true }).first()).toBeVisible();
+
+    // Abrir y cerrar Eco-Doppler Vascular (Himego)
+    await page.getByRole('button', { name: /Eco-Doppler Vascular/i }).first().click();
+    await expect(page.getByText(/Estudios Vasculares Eco-Doppler/i).filter({ visible: true }).first()).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: /Guardar Estudio/i }).locator('..').locator('button').last().click();
+
+    // Abrir y cerrar ECG 12 Derivaciones
+    await page.getByRole('button', { name: /ECG 12 Derivaciones/i }).first().click();
+    await expect(page.getByText(/Informe de Electrocardiograma/i).filter({ visible: true }).first()).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: /Guardar Estudio/i }).locator('..').locator('button').last().click();
+
+    if (isMobile) {
+      await assertNoMobileHorizontalOverflow(page, '/cardiologia flujo completo (móvil)');
     }
 
     guards.assertZeroErrors();
