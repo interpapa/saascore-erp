@@ -111,6 +111,7 @@ export default function ClinicaMultiEspecialidadPage() {
   const searchParams = useSearchParams();
   const specParam = searchParams?.get('spec');
   const fromParam = searchParams?.get('from');
+  const clientIdParam = searchParams?.get('client_id') || searchParams?.get('client');
   const currentTenant = useTenantResolver();
   const session = useERPStore((s) => s.session);
   const actor = useActionActor();
@@ -261,7 +262,7 @@ export default function ClinicaMultiEspecialidadPage() {
   // Flujo de Torre de Control Policlínica vs Consultorio Ambulatorio
   const isManagerRole = ['owner', 'manager', 'superadmin', 'admin'].includes(String(session?.role || '').toLowerCase());
   const [clinicaViewMode, setClinicaViewMode] = useState<'control' | 'medicos' | 'trazabilidad' | 'consultorio'>(() =>
-    specParam ? 'consultorio' : isManagerRole ? 'control' : 'consultorio'
+    specParam || clientIdParam ? 'consultorio' : isManagerRole ? 'control' : 'consultorio'
   );
 
   // Flujo limpio de Expediente por Tabs vs Nueva Consulta

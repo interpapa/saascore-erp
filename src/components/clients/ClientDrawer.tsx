@@ -204,9 +204,9 @@ export function ClientDrawer({
     }
   }, [isOpen, initialTab, isCajaModuleActive, showMedicalTab, isAnyMedicalModuleActive]);
 
-  // Cargar historial clínico unificado desde servidor cuando se abre la pestaña médica
+  // Cargar historial clínico unificado desde servidor cuando se abre la pestaña médica o al volver a línea de tiempo
   useEffect(() => {
-    if (isOpen && activeTab === 'medico' && client?.id && tenantId && actor) {
+    if (isOpen && activeTab === 'medico' && (medicalSubTab === 'timeline' || medicalSubTab === 'ficha_medica') && client?.id && tenantId && actor) {
       setIsLoadingMedical(true);
       getClinicalPatientRecordAction(tenantId, client.id, actor)
         .then((res) => {
@@ -219,7 +219,7 @@ export function ClientDrawer({
         .catch(() => {})
         .finally(() => setIsLoadingMedical(false));
     }
-  }, [isOpen, activeTab, client?.id, tenantId, actor]);
+  }, [isOpen, activeTab, medicalSubTab, client?.id, tenantId, actor]);
 
   const handleToggleHistory = async () => {
     const nextVal = !isHistoryEnabled;
@@ -918,17 +918,19 @@ export function ClientDrawer({
                   </div>
                 )}
 
-                {effectiveProfile.primary_doctor_name && (
+                {(effectiveProfile.primary_doctor_name || effectiveProfile.last_attended_by_name) && (
                   <div className="bg-sky-500/5 border border-sky-500/20 rounded-2xl p-4 text-xs space-y-1">
                     <span className="text-[10px] font-black uppercase text-sky-600 tracking-wider block">
                       Trazabilidad Clínica
                     </span>
-                    <p className="font-bold text-foreground">
-                      Médico de cabecera: Dr(a). {effectiveProfile.primary_doctor_name}
-                    </p>
-                    {effectiveProfile.last_attended_doctor_name && (
+                    {effectiveProfile.primary_doctor_name && (
+                      <p className="font-bold text-foreground">
+                        Médico de cabecera: Dr(a). {effectiveProfile.primary_doctor_name}
+                      </p>
+                    )}
+                    {(effectiveProfile.last_attended_by_name || effectiveProfile.last_attended_doctor_name) && (
                       <p className="text-slate-500">
-                        Última atención: Dr(a). {effectiveProfile.last_attended_doctor_name}
+                        Última atención: Dr(a). {effectiveProfile.last_attended_by_name || effectiveProfile.last_attended_doctor_name}
                       </p>
                     )}
                   </div>

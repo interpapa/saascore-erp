@@ -48,8 +48,33 @@ test.describe('Agenda, Reservas Públicas, Buscador de Clientes y Deudas', () =>
     await page.getByRole('button', { name: /Historial de Compras/i }).first().click();
     await page.getByRole('button', { name: /Historial Médico|Historial & Notas/i }).first().click();
     await expect(page.getByRole('button', { name: /Historial Unificado/i }).first()).toBeVisible({ timeout: 5000 });
-    await page.getByRole('button', { name: /Ficha del Cliente/i }).first().click();
-    await page.getByTitle('Cerrar Ficha').click();
+
+    // Crear una nota real en Bitácora y confirmar que aparece inmediatamente en Historial Unificado
+    const noteTitle = `Control Nutrición QA ${isMobile ? 'Móvil' : 'PC'}`;
+    await page.getByRole('button', { name: /Notas \/ Bitácora/i }).first().click();
+    await page.getByRole('button', { name: /\+ Nueva Nota|Atención Clínica \/ Salud/i }).first().click();
+    await page.locator('input[placeholder*="Qué trabajo o procedimiento"]').fill(noteTitle);
+    await page.locator('textarea[placeholder*="Describe los detalles"]').fill('Peso 72 kg, talla 170 cm. Seguimiento nutricional.');
+    await page.getByRole('button', { name: /Guardar Entrada/i }).click();
+    await expect(page.getByText(noteTitle).first()).toBeVisible({ timeout: 10000 });
+
+    await page.getByRole('button', { name: /Historial Unificado/i }).first().click();
+    await expect(page.getByText(noteTitle).first()).toBeVisible({ timeout: 10000 });
+
+    // Saltar desde ClientDrawer a Clínica (?client_id=...&from=clientes) y verificar regreso a Clientes
+    const attendClinicaBtn = page.getByRole('button', { name: /Atender en Clínica/i }).first();
+    if (await attendClinicaBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await attendClinicaBtn.click();
+      await page.waitForURL(/\/clinica/, { timeout: 15000 });
+      await expect(page.getByRole('button', { name: /Volver a Clientes/i }).first()).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText(/QA-AUTO-Paciente Crédito/i).filter({ visible: true }).first()).toBeVisible({ timeout: 10000 });
+      await page.getByRole('button', { name: /Volver a Clientes/i }).first().click();
+      await page.waitForURL(/\/clientes/, { timeout: 15000 });
+      await expect(page.getByText('QA-AUTO-Cliente Contado').first()).toBeVisible({ timeout: 15000 });
+    } else {
+      await page.getByRole('button', { name: /Ficha del Cliente/i }).first().click();
+      await page.getByTitle('Cerrar Ficha').click();
+    }
 
     if (isMobile) {
       await assertNoMobileHorizontalOverflow(page, '/clientes (móvil)');

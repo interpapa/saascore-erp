@@ -186,19 +186,21 @@ export async function deleteEntityRecordAction(
       return { success: false, error: securityCheck.error || 'Acceso denegado.' };
     }
 
-    if (!isValidUUID(recordId) || isTemporaryId(recordId) || !isValidUUID(entityId) || isTemporaryId(entityId)) {
+    if (!recordId || !entityId || !isValidUUID(entityId) || isTemporaryId(entityId)) {
       return { success: true };
     }
 
-    // Intento 1: Soft delete en tabla relacional
-    const { error } = await supabaseAdmin
-      .from('entity_records')
-      .update({ deleted_at: new Date().toISOString() })
-      .eq('id', recordId)
-      .eq('tenant_id', tenantId);
+    // Intento 1: Soft delete en tabla relacional solo si recordId es UUID
+    if (isValidUUID(recordId) && !isTemporaryId(recordId)) {
+      const { error } = await supabaseAdmin
+        .from('entity_records')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('id', recordId)
+        .eq('tenant_id', tenantId);
 
-    if (!error) {
-      return { success: true };
+      if (!error) {
+        return { success: true };
+      }
     }
 
     // Fallback: Eliminar de entities.metadata.records
@@ -388,19 +390,21 @@ export async function deleteEntityAttachmentAction(
       return { success: false, error: securityCheck.error || 'Acceso denegado.' };
     }
 
-    if (!isValidUUID(attachmentId) || isTemporaryId(attachmentId) || !isValidUUID(entityId) || isTemporaryId(entityId)) {
+    if (!attachmentId || !entityId || !isValidUUID(entityId) || isTemporaryId(entityId)) {
       return { success: true };
     }
 
-    // Intento 1: Delete de tabla
-    const { error } = await supabaseAdmin
-      .from('entity_attachments')
-      .delete()
-      .eq('id', attachmentId)
-      .eq('tenant_id', tenantId);
+    // Intento 1: Delete de tabla solo si attachmentId es UUID
+    if (isValidUUID(attachmentId) && !isTemporaryId(attachmentId)) {
+      const { error } = await supabaseAdmin
+        .from('entity_attachments')
+        .delete()
+        .eq('id', attachmentId)
+        .eq('tenant_id', tenantId);
 
-    if (!error) {
-      return { success: true };
+      if (!error) {
+        return { success: true };
+      }
     }
 
     // Fallback: Delete de metadata

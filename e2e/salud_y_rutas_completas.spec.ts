@@ -116,6 +116,26 @@ test.describe('QA Integral de Rutas & Flujos Clínicos (/clinica y /ginecologia)
     await expect(page.getByText(/Vista Previa de Récipe Médico Digital/i).filter({ visible: true }).first()).toBeVisible({ timeout: 5000 });
     await page.getByRole('button', { name: /Imprimir Récipe/i }).locator('..').locator('button').last().click();
 
+    // Probar colapsar/expandir widget de especialidad + guardar consulta real via barra fija inferior + verificar chip Última visita
+    const collapseBtn = page.getByRole('button', { name: /Colapsar|Expandir/i }).first();
+    if (await collapseBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await collapseBtn.click();
+      await collapseBtn.click();
+    }
+    await page.locator('input[placeholder*="Control o síntoma"]').first().fill(`Control E2E ${isMobile ? 'Móvil' : 'PC'}`);
+    await page.getByRole('button', { name: /Guardar Consulta$/i }).last().click();
+    await expect(page.getByRole('button', { name: /Nueva Consulta/i }).filter({ visible: true }).first()).toBeVisible({ timeout: 12000 });
+
+    // Iniciar otra consulta y verificar que aparece el chip "Última visita" y "Copiar indicaciones"
+    await page.getByRole('button', { name: /Nueva Consulta/i }).filter({ visible: true }).first().click();
+    await expect(page.getByText(/Última visita/i).filter({ visible: true }).first()).toBeVisible({ timeout: 8000 });
+    await page.getByRole('button', { name: /Volver al Expediente/i }).first().click();
+
+    // Verificar que Inventario NO muestra botón manual "Sincronizar Odontología"
+    await page.goto('/inventario');
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    await expect(page.getByRole('button', { name: /Sincronizar Odontología/i })).toHaveCount(0);
+
     if (isMobile) {
       await assertNoMobileHorizontalOverflow(page, '/clinica flujo completo (móvil)');
     }
@@ -169,6 +189,18 @@ test.describe('QA Integral de Rutas & Flujos Clínicos (/clinica y /ginecologia)
     await page.getByRole('button', { name: /ECG 12 Derivaciones/i }).first().click();
     await expect(page.getByText(/Informe de Electrocardiograma/i).filter({ visible: true }).first()).toBeVisible({ timeout: 5000 });
     await page.getByRole('button', { name: /Guardar Estudio/i }).locator('..').locator('button').last().click();
+
+    // Guardar consulta cardiovascular real via barra fija inferior y confirmar chip "Última visita"
+    await page.locator('input[placeholder="120"]').first().fill('130');
+    await page.locator('input[placeholder="80"]').first().fill('84');
+    await page.locator('input[placeholder="70"]').first().fill('76');
+    await page.locator('input[placeholder="170"]').first().fill('174');
+    await expect(page.getByText(/SC Mosteller:/i).first()).not.toContainText('--');
+    await page.locator('input[placeholder*="Control de HTA"]').first().fill(`Chequeo Cardio E2E ${isMobile ? 'Móvil' : 'PC'}`);
+    await page.getByRole('button', { name: /Guardar Historia/i }).last().click();
+    await expect(page.getByRole('button', { name: /Nueva Consulta/i }).filter({ visible: true }).first()).toBeVisible({ timeout: 12000 });
+    await page.getByRole('button', { name: /Nueva Consulta/i }).filter({ visible: true }).first().click();
+    await expect(page.getByText(/Última visita/i).filter({ visible: true }).first()).toBeVisible({ timeout: 8000 });
 
     if (isMobile) {
       await assertNoMobileHorizontalOverflow(page, '/cardiologia flujo completo (móvil)');
