@@ -55,7 +55,7 @@ export async function syncDentalCatalogToInventoryAction(
       category: 'Odontología',
       base_price: p.defaultPriceUSD,
       cost: Math.round(p.defaultPriceUSD * 0.18 * 100) / 100, // Costo base estimado de descartables (~18% arancel)
-      stock_quantity: 0,
+      stock: null,
       is_active: true,
       metadata: {
         is_dental: true,
@@ -71,10 +71,17 @@ export async function syncDentalCatalogToInventoryAction(
 
     let seededCount = 0;
     if (toInsert.length > 0) {
-      const { data: inserted, error: insertErr } = await supabaseAdmin
+      let { data: inserted, error: insertErr } = await supabaseAdmin
         .from('items')
         .insert(toInsert)
         .select('id');
+
+      if (insertErr && (insertErr.message.includes('stock') || insertErr.message.includes('column'))) {
+        const retryPayload = toInsert.map(({ stock: _s, ...rest }) => ({ ...rest, stock_quantity: 0 }));
+        const retry = await supabaseAdmin.from('items').insert(retryPayload).select('id');
+        inserted = retry.data;
+        insertErr = retry.error;
+      }
 
       if (insertErr) {
         console.error('[syncDentalCatalogToInventoryAction] Error insertando items:', insertErr);

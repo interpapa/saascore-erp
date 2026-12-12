@@ -35,7 +35,13 @@ import {
   ClipboardList,
   Smile,
   Image as ImageIcon,
+  ArrowLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Copy,
 } from 'lucide-react';
+import { isModuleActive } from '@/lib/core/kernel/moduleRegistry';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   MedicalSpecialtyId,
@@ -104,6 +110,7 @@ export default function ClinicaMultiEspecialidadPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const specParam = searchParams?.get('spec');
+  const fromParam = searchParams?.get('from');
   const currentTenant = useTenantResolver();
   const session = useERPStore((s) => s.session);
   const actor = useActionActor();
@@ -260,6 +267,8 @@ export default function ClinicaMultiEspecialidadPage() {
   // Flujo limpio de Expediente por Tabs vs Nueva Consulta
   const [activePatientTab, setActivePatientTab] = useState<'historial' | 'ficha' | 'galeria' | 'ordenes'>('historial');
   const [isConsulting, setIsConsulting] = useState(false);
+  const [isSpecialtyWidgetExpanded, setIsSpecialtyWidgetExpanded] = useState(true);
+  const [showLastVisitDetail, setShowLastVisitDetail] = useState(false);
 
   // Modal de Nuevo Paciente
   const [isNewPatientModalOpen, setIsNewPatientModalOpen] = useState(false);
@@ -384,6 +393,7 @@ export default function ClinicaMultiEspecialidadPage() {
             const matched = list.find((p) => p.id === urlClientId);
             if (matched) {
               setSelectedPatient(matched);
+              setClinicaViewMode('consultorio');
             }
           }
         }
@@ -1079,6 +1089,8 @@ export default function ClinicaMultiEspecialidadPage() {
         : (tenantMeta.active_modules as string[])) || [],
     [currentTenant?.active_modules, tenantMeta.active_modules]
   );
+  const isCajaActive = isModuleActive(activeTenantModules, 'caja');
+  const latestEncounter = clinicalEncounters[0] || null;
 
   return (
     <div className="min-h-screen bg-[var(--bg-secondary)] text-[var(--text-primary)] p-3 sm:p-6 space-y-5">
@@ -1151,6 +1163,7 @@ export default function ClinicaMultiEspecialidadPage() {
               onRefreshData={loadInitialStationData}
               onOpenPatientExpediente={(pat, tab) => {
                 setSelectedPatient(pat);
+                setClinicaViewMode('consultorio');
                 setActiveAppointmentId(null);
                 setIsConsulting(false);
                 setActivePatientTab(tab || 'historial');
@@ -1290,6 +1303,73 @@ export default function ClinicaMultiEspecialidadPage() {
         </div>
       ) : (
       <>
+      {/* INDICADOR DE UBICACIÓN Y BOTÓN VOLVER SIEMPRE VISIBLE */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] text-xs">
+        <div className="flex items-center gap-1.5 flex-wrap font-bold text-[var(--text-secondary)]">
+          {fromParam === 'clientes' && (
+            <button
+              type="button"
+              onClick={() => router.push('/clientes')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-color)] mr-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Clientes
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPatient(null);
+              setIsConsulting(false);
+              if (isManagerRole) setClinicaViewMode('control');
+            }}
+            className="hover:text-sky-600 transition-colors"
+          >
+            {isManagerRole ? 'Torre de Control' : 'Clínica'}
+          </button>
+          <ChevronRight className="w-3.5 h-3.5 opacity-50" />
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPatient(null);
+              setIsConsulting(false);
+              setClinicaViewMode('consultorio');
+            }}
+            className="hover:text-sky-600 transition-colors"
+          >
+            Consultorio
+          </button>
+          <ChevronRight className="w-3.5 h-3.5 opacity-50" />
+          <button
+            type="button"
+            onClick={() => setIsConsulting(false)}
+            className="text-[var(--text-primary)] hover:text-sky-600 transition-colors"
+          >
+            {selectedPatient.name}
+          </button>
+          <ChevronRight className="w-3.5 h-3.5 opacity-50" />
+          <span className="text-sky-600 font-black">
+            {isConsulting ? 'Consulta Activa' : 'Expediente'}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (isConsulting) {
+              setIsConsulting(false);
+            } else if (fromParam === 'clientes') {
+              router.push('/clientes');
+            } else {
+              setSelectedPatient(null);
+            }
+          }}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-secondary)] hover:bg-sky-500/10 hover:text-sky-600 font-bold border border-[var(--border-color)]"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>{isConsulting ? 'Volver al Expediente' : fromParam === 'clientes' ? 'Volver a Clientes' : 'Volver a Lista'}</span>
+        </button>
+      </div>
+
       {/* CABECERA PRINCIPAL + SELECTOR DE PACIENTE Y MÉDICO TRATANTE */}
       <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1608,6 +1688,65 @@ export default function ClinicaMultiEspecialidadPage() {
         </div>
       ) : (
       <>
+      {/* CHIP RÁPIDO "ÚLTIMA CONSULTA" PARA RECORDAR PESO / DX / INDICACIONES SIN SALIR */}
+      {latestEncounter && (
+        <div className="rounded-2xl border border-sky-500/30 bg-sky-500/5 px-4 py-3 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Clock className="w-4 h-4 text-sky-600 shrink-0" />
+              <span className="font-black text-sky-700 dark:text-sky-300">
+                Última visita ({new Date(latestEncounter.createdAt).toLocaleDateString('es-VE', { timeZone: 'America/Caracas' })}):
+              </span>
+              <span className="font-semibold text-[var(--text-primary)]">
+                {latestEncounter.soap?.assessment || latestEncounter.chiefComplaint || 'Control médico'}
+              </span>
+              {latestEncounter.vitals?.weightKg && (
+                <span className="font-mono px-2 py-0.5 rounded-full bg-[var(--bg-primary)] border border-[var(--border-color)]">
+                  Peso: {latestEncounter.vitals.weightKg} kg
+                </span>
+              )}
+              {latestEncounter.vitals?.systolicBP && (
+                <span className="font-mono px-2 py-0.5 rounded-full bg-[var(--bg-primary)] border border-[var(--border-color)]">
+                  PA: {latestEncounter.vitals.systolicBP}/{latestEncounter.vitals.diastolicBP || '—'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {(latestEncounter.prescription?.medications || latestEncounter.prescription?.instructions || latestEncounter.soap?.plan) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (latestEncounter.prescription?.medications) setRxMedications(latestEncounter.prescription.medications);
+                    if (latestEncounter.prescription?.instructions) setRxInstructions(latestEncounter.prescription.instructions);
+                    if (latestEncounter.soap?.plan && !soapPlan) setSoapPlan(latestEncounter.soap.plan);
+                    toast({ title: 'Indicaciones copiadas', description: 'Se cargaron las indicaciones previas en el borrador actual.', variant: 'success' });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold"
+                >
+                  <Copy className="w-3 h-3" /> Copiar indicaciones
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowLastVisitDetail((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] font-bold"
+              >
+                {showLastVisitDetail ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                {showLastVisitDetail ? 'Ocultar' : 'Ver detalle'}
+              </button>
+            </div>
+          </div>
+
+          {showLastVisitDetail && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-sky-500/20 text-[11px]">
+              <div><strong>Plan previo:</strong> {latestEncounter.soap?.plan || '—'}</div>
+              <div><strong>Récipe previo:</strong> {latestEncounter.prescription?.medications || latestEncounter.prescription?.instructions || '—'}</div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* CINTILLO DE ALERTAS MÉDICAS (ALERGIAS Y PATOLOGÍAS CRÓNICAS) + BARRA DE TRIAJE Y SIGNOS VITALES */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Cintillo de Alertas Médicas Editable en Vivo */}
@@ -1865,9 +2004,9 @@ export default function ClinicaMultiEspecialidadPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* COLUMNA IZQUIERDA/CENTRAL (7 cols): ÁREA 1 (SpecialtyWidgets) + ÁREA 2 (Evolución SOAP, CIE-10 y Récipe) */}
         <div className="lg:col-span-7 space-y-5">
-          {/* ÁREA 1: HERRAMIENTA DE ESPECIALIDAD ACTIVA */}
+          {/* ÁREA 1: HERRAMIENTA DE ESPECIALIDAD ACTIVA (COLAPSABLE PARA CONSULTAS RÁPIDAS) */}
           <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-4 sm:p-5 shadow-sm">
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-[var(--border-color)]">
+            <div className="flex items-center justify-between gap-2 pb-2">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-sky-500">
                   1. Estación Clínica de Especialidad
@@ -1876,21 +2015,35 @@ export default function ClinicaMultiEspecialidadPage() {
                   {activeSpecialtyConfig.name}
                 </h2>
               </div>
-              {isLoadingRecord && (
-                <span className="text-xs text-[var(--text-secondary)] flex items-center gap-1">
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Sincronizando ficha...
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {isLoadingRecord && (
+                  <span className="text-xs text-[var(--text-secondary)] flex items-center gap-1">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Sincronizando...
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsSpecialtyWidgetExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] text-xs font-bold"
+                >
+                  {isSpecialtyWidgetExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  <span>{isSpecialtyWidgetExpanded ? 'Colapsar' : 'Expandir'}</span>
+                </button>
+              </div>
             </div>
 
-            <SpecialtyWidgets
-              specialtyId={activeSpecialtyId}
-              specialtyState={specialtiesState[activeSpecialtyId] || {}}
-              onChangeSpecialtyState={handleSpecialtyStateChange}
-              vitals={vitals}
-              patientBirthDate={medicalProfile.birthDate}
-              onAppendPrescription={handleAppendPrescriptionFromWidget}
-            />
+            {isSpecialtyWidgetExpanded && (
+              <div className="pt-3 border-t border-[var(--border-color)]">
+                <SpecialtyWidgets
+                  specialtyId={activeSpecialtyId}
+                  specialtyState={specialtiesState[activeSpecialtyId] || {}}
+                  onChangeSpecialtyState={handleSpecialtyStateChange}
+                  vitals={vitals}
+                  patientBirthDate={medicalProfile.birthDate}
+                  onAppendPrescription={handleAppendPrescriptionFromWidget}
+                />
+              </div>
+            )}
           </div>
 
           {/* ÁREA 2: EVOLUCIÓN SOAP + BUSCADOR CIE-10 + GENERADOR DE RÉCIPE */}
@@ -2087,7 +2240,8 @@ export default function ClinicaMultiEspecialidadPage() {
 
         {/* COLUMNA DERECHA (5 cols): ÁREA 3 (Catálogo de Procedimientos, Presupuesto POS e Historial Cronológico) */}
         <div className="lg:col-span-5 space-y-5">
-          {/* ÁREA 3: CATÁLOGO DE PROCEDIMIENTOS DE LA ESPECIALIDAD & PRESUPUESTO DE LA SESIÓN */}
+          {/* ÁREA 3: CATÁLOGO DE PROCEDIMIENTOS DE LA ESPECIALIDAD & PRESUPUESTO DE LA SESIÓN (SOLO SI CAJA ACTIVA) */}
+          {isCajaActive && (
           <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-4 sm:p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
               <div>
@@ -2273,6 +2427,7 @@ export default function ClinicaMultiEspecialidadPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* HISTORIAL CRONOLÓGICO DE CONSULTAS ANTERIORES DEL PACIENTE */}
           <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)] p-4 sm:p-5 shadow-sm space-y-3">
@@ -2370,6 +2525,46 @@ export default function ClinicaMultiEspecialidadPage() {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* BARRA FIJA INFERIOR PARA GUARDAR EN UN CLIC SIN IMPORTAR EL SCROLL */}
+      <div className="sticky bottom-3 z-30 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)]/95 backdrop-blur-md p-3 shadow-xl flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setIsConsulting(false)}
+          className="px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        >
+          Cancelar
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsPrintModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 text-xs font-bold border border-sky-500/20"
+          >
+            <Printer className="w-3.5 h-3.5" /> Récipe Carta
+          </button>
+          <button
+            type="button"
+            disabled={isSavingAndDispatching}
+            onClick={() => handleSaveEncounterAndSendToPOS(false)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black shadow-sm disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {isSavingAndDispatching ? 'Guardando...' : 'Guardar Consulta'}
+          </button>
+          {isCajaActive && sessionOrderItems.length > 0 && (
+            <button
+              type="button"
+              disabled={isSavingAndDispatching}
+              onClick={() => handleSaveEncounterAndSendToPOS(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-sm disabled:opacity-50"
+            >
+              <CreditCard className="w-3.5 h-3.5" /> Guardar y Caja POS (${sessionTotalUSD.toFixed(2)})
+            </button>
+          )}
         </div>
       </div>
       </>

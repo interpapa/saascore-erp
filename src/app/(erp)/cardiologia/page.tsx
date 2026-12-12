@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Heart,
   HeartPulse,
@@ -28,6 +29,11 @@ import {
   Sparkles,
   Stethoscope,
   ArrowRight,
+  ArrowLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Pill,
 } from 'lucide-react';
 import { useERPStore } from '@/store/useERPStore';
@@ -92,10 +98,20 @@ interface SessionOrderItem {
 }
 
 export default function CardiologiaPage() {
+  const router = useRouter();
   const currentTenant = useTenantResolver();
   const session = useERPStore((s) => s.session);
   const actor = useActionActor();
   const { toast } = useToast();
+  const [fromClients, setFromClients] = useState(false);
+  const [showLastVisitDetail, setShowLastVisitDetail] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('from') === 'clientes') setFromClients(true);
+    }
+  }, []);
 
   const effectiveActor: ActionActor = useMemo(
     () =>
@@ -109,6 +125,8 @@ export default function CardiologiaPage() {
 
   const tenantId = currentTenant?.id || session?.tenantId || '';
   const tenantMeta = (currentTenant?.metadata as Record<string, any>) || {};
+  const activeModulesList = (currentTenant?.active_modules && currentTenant.active_modules.length > 0 ? currentTenant.active_modules : tenantMeta?.active_modules) as string[] | undefined;
+  const isCajaActive = isModuleActive(activeModulesList, 'caja');
   const exchangeRate = Number(tenantMeta.exchange_rate?.rate || tenantMeta.exchange_rate || 0);
   const isManagerRole = ['owner', 'manager', 'superadmin', 'admin'].includes(String(session?.role || '').toLowerCase());
 
@@ -228,7 +246,15 @@ export default function CardiologiaPage() {
       ]);
 
       if (patRes.status === 'fulfilled' && patRes.value?.success && Array.isArray(patRes.value.entities)) {
-        setPatients(patRes.value.entities);
+        const list = patRes.value.entities;
+        setPatients(list);
+        if (typeof window !== 'undefined') {
+          const urlClientId = new URLSearchParams(window.location.search).get('client_id');
+          if (urlClientId) {
+            const matched = list.find((p) => p.id === urlClientId);
+            if (matched) setSelectedPatient(matched);
+          }
+        }
       }
 
       let empList: Entity[] = [];
@@ -969,6 +995,60 @@ export default function CardiologiaPage() {
       ) : (
         /* EXPEDIENTE DEL PACIENTE SELECCIONADO */
         <div className="max-w-7xl mx-auto space-y-5">
+          {/* Barra de Ubicación y Regreso */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border bg-card text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap font-bold text-muted-foreground">
+              {fromClients && (
+                <button
+                  type="button"
+                  onClick={() => router.push('/clientes')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-background hover:text-foreground border border-border mr-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Clientes
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPatient(null);
+                  setIsConsulting(false);
+                }}
+                className="hover:text-rose-600 transition-colors"
+              >
+                Cardiología
+              </button>
+              <ChevronRight className="w-3.5 h-3.5 opacity-50" />
+              <button
+                type="button"
+                onClick={() => setIsConsulting(false)}
+                className="text-foreground hover:text-rose-600 transition-colors"
+              >
+                {selectedPatient.name}
+              </button>
+              <ChevronRight className="w-3.5 h-3.5 opacity-50" />
+              <span className="text-rose-600 font-black">
+                {isConsulting ? 'Consulta Activa' : 'Expediente'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isConsulting) {
+                  setIsConsulting(false);
+                } else if (fromClients) {
+                  router.push('/clientes');
+                } else {
+                  setSelectedPatient(null);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-background hover:bg-rose-500/10 hover:text-rose-600 font-bold border border-border"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{isConsulting ? 'Volver al Expediente' : fromClients ? 'Volver a Clientes' : 'Volver a Directorio'}</span>
+            </button>
+          </div>
+
           {/* Cabecera del Paciente */}
           <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -1306,6 +1386,57 @@ export default function CardiologiaPage() {
                 />
               )}
 
+              {/* Chip rápido de Última Consulta */}
+              {encounters.length > 0 && (
+                <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 px-4 py-3 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Clock className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span className="font-black text-rose-600">
+                        Última visita ({new Date(encounters[0].createdAt).toLocaleDateString('es-VE', { timeZone: 'America/Caracas' })}):
+                      </span>
+                      <span className="font-semibold">
+                        {encounters[0].soap?.assessment || encounters[0].chiefComplaint || 'Control cardiovascular'}
+                      </span>
+                      {encounters[0].vitals?.bloodPressure && (
+                        <span className="font-mono px-2 py-0.5 rounded-full bg-card border border-border">
+                          PA: {encounters[0].vitals.bloodPressure}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {(encounters[0].prescription?.medications || encounters[0].prescription?.instructions) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (encounters[0].prescription?.medications) setRxMedications(encounters[0].prescription.medications);
+                            if (encounters[0].prescription?.instructions) setRxInstructions(encounters[0].prescription.instructions);
+                            toast({ title: 'Indicaciones copiadas', description: 'Esquema previo cargado en el récipe actual.', variant: 'success' });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold"
+                        >
+                          <Copy className="w-3 h-3" /> Copiar indicaciones
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowLastVisitDetail((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-card font-bold"
+                      >
+                        {showLastVisitDetail ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        {showLastVisitDetail ? 'Ocultar' : 'Ver detalle'}
+                      </button>
+                    </div>
+                  </div>
+                  {showLastVisitDetail && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-rose-500/20 text-[11px]">
+                      <div><strong>Plan previo:</strong> {encounters[0].soap?.plan || '—'}</div>
+                      <div><strong>Medicación previa:</strong> {encounters[0].prescription?.medications || '—'}</div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Barra Hemodinámica Himego V9+ (PAM, IMC, SC Mosteller, PTI Devine) */}
               <div className="rounded-2xl border border-rose-500/20 bg-card p-4 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1514,7 +1645,8 @@ export default function CardiologiaPage() {
                   </div>
                 </div>
 
-                {/* Columna Derecha: Catálogo Cardiología Filtrado por Médico + POS */}
+                {/* Columna Derecha: Catálogo Cardiología Filtrado por Médico + POS (solo si Caja activa) */}
+                {isCajaActive && (
                 <div className="lg:col-span-5 space-y-4">
                   <div className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-3 text-xs">
                     <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -1599,6 +1731,45 @@ export default function CardiologiaPage() {
                       </button>
                     </div>
                   </div>
+                </div>
+                )}
+              </div>
+
+              {/* Barra Fija Inferior de Guardado en 1 Clic */}
+              <div className="sticky bottom-3 z-30 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-3 shadow-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setIsConsulting(false)}
+                  className="px-3 py-2 rounded-xl border border-border font-bold text-muted-foreground hover:text-foreground"
+                >
+                  Cancelar
+                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPrintModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 font-bold border border-sky-500/20"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Récipe Carta
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingAndDispatching}
+                    onClick={() => handleSaveEncounterAndPOS(false)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black shadow-sm disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" /> {isSavingAndDispatching ? 'Guardando...' : 'Guardar Historia'}
+                  </button>
+                  {isCajaActive && sessionOrderItems.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={isSavingAndDispatching}
+                      onClick={() => handleSaveEncounterAndPOS(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black shadow-sm disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" /> Guardar y Caja POS (${totalOrderUSD.toFixed(2)})
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

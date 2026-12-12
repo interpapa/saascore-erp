@@ -39,6 +39,8 @@ import {
   Users,
   ShieldAlert,
   ArrowRight,
+  ArrowLeft,
+  Copy,
   RotateCcw,
   Phone,
   QrCode,
@@ -151,6 +153,8 @@ export default function GinecologiaPage() {
 
   // Estado del Centro de Mando
   const [isConsulting, setIsConsulting] = useState(false);
+  const [showLastVisitDetail, setShowLastVisitDetail] = useState(false);
+  const fromParam = searchParams.get('from');
   const [activePatientTab, setActivePatientTab] = useState<'historial' | 'ficha' | 'galeria' | 'ordenes'>('historial');
   const [activeAppointmentId, setActiveAppointmentId] = useState<string | null>(null);
   const [pendingApptToLink, setPendingApptToLink] = useState<UnlinkedAppointmentContext | null>(null);
@@ -1441,6 +1445,60 @@ export default function GinecologiaPage() {
            ESTADO 2: CON PACIENTE SELECCIONADO (CENTRO DE MANDO / COCKPIT)
            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
         <div className="space-y-4">
+          {/* BARRA DE UBICACIÓN Y BOTÓN VOLVER SIEMPRE VISIBLE */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl border border-border bg-card text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap font-bold text-slate-500">
+              {fromParam === 'clientes' && (
+                <button
+                  type="button"
+                  onClick={() => router.push('/clientes')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:text-foreground border border-border mr-1"
+                >
+                  <ArrowLeft size={13} /> Clientes
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPatientId('');
+                  setIsConsulting(false);
+                }}
+                className="hover:text-pink-600 transition-colors"
+              >
+                Ginecología
+              </button>
+              <ChevronRight size={13} className="opacity-50" />
+              <button
+                type="button"
+                onClick={() => setIsConsulting(false)}
+                className="text-foreground hover:text-pink-600 transition-colors"
+              >
+                {activePatient?.name}
+              </button>
+              <ChevronRight size={13} className="opacity-50" />
+              <span className="text-pink-600 font-black">
+                {isConsulting ? 'Consulta Activa' : 'Expediente'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isConsulting) {
+                  setIsConsulting(false);
+                } else if (fromParam === 'clientes') {
+                  router.push('/clientes');
+                } else {
+                  setSelectedPatientId('');
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-pink-500/10 hover:text-pink-600 font-bold border border-border"
+            >
+              <ArrowLeft size={13} />
+              <span>{isConsulting ? 'Volver al Expediente' : fromParam === 'clientes' ? 'Volver a Clientes' : 'Volver a Pacientes'}</span>
+            </button>
+          </div>
+
           {/* CINTILLO PERMANENTE DE LA PACIENTE (PATIENT BANNER) */}
           <div className="bg-card border border-border/80 rounded-3xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 sticky top-2 z-30 backdrop-blur-md bg-card/95">
             <div className="flex items-center gap-3">
@@ -2675,6 +2733,52 @@ export default function GinecologiaPage() {
                 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
             {isConsulting && (
             <>
+            {/* Chip rápido de Última Consulta en Ginecología */}
+            {encountersHistory.length > 0 && (
+              <div className="lg:col-span-12 rounded-2xl border border-pink-500/25 bg-pink-500/5 px-4 py-3 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Clock size={14} className="text-pink-600 shrink-0" />
+                    <span className="font-black text-pink-600">
+                      Última visita ({new Date(encountersHistory[0].createdAt || encountersHistory[0].created_at).toLocaleDateString('es-VE', { timeZone: 'America/Caracas' })}):
+                    </span>
+                    <span className="font-semibold text-foreground">
+                      {encountersHistory[0].soap?.assessment || encountersHistory[0].chiefComplaint || 'Control gineco-obstétrico'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {(encountersHistory[0].prescription?.medications || encountersHistory[0].prescription?.instructions) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (encountersHistory[0].prescription?.medications) setPrescriptionMedications(encountersHistory[0].prescription.medications);
+                          if (encountersHistory[0].prescription?.instructions) setPrescriptionInstructions(encountersHistory[0].prescription.instructions);
+                          toast({ variant: 'success', title: 'Indicaciones copiadas', description: 'Récipe anterior cargado en la consulta actual.' });
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-600 text-white font-bold"
+                      >
+                        <Copy size={12} /> Copiar indicaciones
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowLastVisitDetail((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-card font-bold"
+                    >
+                      {showLastVisitDetail ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      {showLastVisitDetail ? 'Ocultar' : 'Ver detalle'}
+                    </button>
+                  </div>
+                </div>
+                {showLastVisitDetail && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-pink-500/20 text-[11px]">
+                    <div><strong>Plan previo:</strong> {encountersHistory[0].soap?.plan || '—'}</div>
+                    <div><strong>Récipe previo:</strong> {encountersHistory[0].prescription?.medications || encountersHistory[0].prescription?.instructions || '—'}</div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="lg:col-span-8 space-y-4">
                 {/* VISTA ACTIVA: CONSULTA DE HOY EN CURSO */}
                 <div className="bg-card border border-pink-500/40 rounded-3xl p-5 shadow-md space-y-4">
@@ -3277,6 +3381,34 @@ export default function GinecologiaPage() {
                     <span className="truncate group-hover:text-indigo-600">Reposos LOTTT & Cartas</span>
                   </button>
                 </div>
+              </div>
+            </div>
+
+            {/* Barra Fija Inferior de Guardado */}
+            <div className="lg:col-span-12 sticky bottom-3 z-30 rounded-2xl border border-border bg-card/95 backdrop-blur-md p-3 shadow-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setIsConsulting(false)}
+                className="px-3 py-2 rounded-xl border border-border font-bold text-slate-600 dark:text-slate-300 hover:text-foreground"
+              >
+                Cancelar
+              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPrintModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 font-bold border border-sky-500/20"
+                >
+                  <Printer size={14} /> Récipe Carta
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEncounter}
+                  disabled={isSavingEncounter}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-pink-500 hover:bg-pink-600 text-white font-black shadow-sm disabled:opacity-50"
+                >
+                  <Save size={14} /> {isSavingEncounter ? 'Guardando...' : 'Guardar Consulta'}
+                </button>
               </div>
             </div>
             </>

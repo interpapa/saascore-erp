@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { formatAppointmentTime } from '@/lib/calendario/calendarDateUtils';
 import { 
   Stethoscope, 
@@ -13,6 +13,7 @@ import {
   CalendarDays, 
   Plus, 
   ArrowRight,
+  ArrowLeft,
   UserCheck,
   RefreshCw,
   Sparkles,
@@ -175,12 +176,23 @@ export default function OdontologiaPage() {
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [isSyncingCatalog, setIsSyncingCatalog] = useState(false);
+  const autoSyncedTenantsRef = useRef<Set<string>>(new Set());
   const [isSendingToCashier, setIsSendingToCashier] = useState(false);
 
   // Edición rápida de precios y procedimientos en presupuesto
   const [editingTreatmentId, setEditingTreatmentId] = useState<string | null>(null);
   const [tempPriceInput, setTempPriceInput] = useState<string>('');
   const [selectedCatalogToAdd, setSelectedCatalogToAdd] = useState<string>('');
+
+  // Tasa de cambio oficial / configurada
+  const [fromClients, setFromClients] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('from') === 'clientes') setFromClients(true);
+    }
+  }, []);
 
   // Tasa de cambio oficial / configurada
   const tenantMeta = (currentTenant?.metadata as Record<string, any>) || {};
@@ -232,9 +244,37 @@ export default function OdontologiaPage() {
 
       if (itemsRes.status === 'fulfilled' && itemsRes.value?.success && itemsRes.value?.items) {
         setInventoryItems(itemsRes.value.items);
-        setDentalServices(
-          itemsRes.value.items.filter((i: any) => i.type === 'service' || i.category?.toLowerCase().includes('odon'))
+        const foundDental = itemsRes.value.items.filter(
+          (i: any) => i.type === 'service' || i.category?.toLowerCase().includes('odon')
         );
+        setDentalServices(foundDental);
+
+        // Sincronización automática silenciosa la primera vez que se usa Odontología sin catálogo sembrado
+        const hasDentalSeed = itemsRes.value.items.some(
+          (i: any) =>
+            (i.metadata as any)?.is_dental ||
+            i.category?.toLowerCase() === 'odontología' ||
+            i.category?.toLowerCase() === 'odontologia'
+        );
+        if (!hasDentalSeed && !autoSyncedTenantsRef.current.has(tenantId)) {
+          autoSyncedTenantsRef.current.add(tenantId);
+          syncDentalCatalogToInventoryAction(tenantId, effectiveActor)
+            .then((syncRes) => {
+              if (syncRes?.success && (syncRes.seededCount || 0) > 0) {
+                getItemsAction(tenantId, undefined, 200, effectiveActor).then((refetch) => {
+                  if (refetch?.success && refetch?.items) {
+                    setInventoryItems(refetch.items);
+                    setDentalServices(
+                      refetch.items.filter(
+                        (i: any) => i.type === 'service' || i.category?.toLowerCase().includes('odon')
+                      )
+                    );
+                  }
+                });
+              }
+            })
+            .catch(() => {});
+        }
       }
 
       if (staffRes.status === 'fulfilled' && staffRes.value?.success && staffRes.value?.staff) {
@@ -1193,6 +1233,15 @@ export default function OdontologiaPage() {
       {/* 1. CABECERA & CONTROLES DE LA ESTACIÓN */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
         <div>
+          {fromClients && (
+            <button
+              type="button"
+              onClick={() => router.push('/clientes')}
+              className="mb-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-card text-xs font-bold hover:text-teal-600"
+            >
+              <ArrowLeft size={13} /> Volver a Clientes
+            </button>
+          )}
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-2xl bg-linear-to-br from-teal-500 to-cyan-600 flex items-center justify-center text-white shadow-md shadow-teal-500/20">
               <Stethoscope size={22} />

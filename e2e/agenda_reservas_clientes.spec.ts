@@ -39,6 +39,18 @@ test.describe('Agenda, Reservas Públicas, Buscador de Clientes y Deudas', () =>
     await searchInput.fill('Paciente Crédito');
     await expect(page.getByText('QA-AUTO-Paciente Crédito').first()).toBeVisible();
 
+    // Abrir ficha del cliente y verificar 3 pestañas claras: Ficha del Cliente, Historial de Compras, Historial Médico
+    await page.getByText('QA-AUTO-Paciente Crédito').first().click();
+    await expect(page.getByRole('button', { name: /Ficha del Cliente/i }).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('button', { name: /Historial de Compras/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Historial Médico|Historial & Notas/i }).first()).toBeVisible();
+
+    await page.getByRole('button', { name: /Historial de Compras/i }).first().click();
+    await page.getByRole('button', { name: /Historial Médico|Historial & Notas/i }).first().click();
+    await expect(page.getByRole('button', { name: /Historial Unificado/i }).first()).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: /Ficha del Cliente/i }).first().click();
+    await page.getByTitle('Cerrar Ficha').click();
+
     if (isMobile) {
       await assertNoMobileHorizontalOverflow(page, '/clientes (móvil)');
     }

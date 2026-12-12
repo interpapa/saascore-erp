@@ -57,7 +57,7 @@ export default function ClientesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useViewPreference('clientes-view-mode', 'grid');
   const [selectedClient, setSelectedClient] = useState<Entity | null>(null);
-  const [drawerInitialTab, setDrawerInitialTab] = useState<'perfil' | 'registros' | 'archivos' | 'historial'>('perfil');
+  const [drawerInitialTab, setDrawerInitialTab] = useState<'perfil' | 'compras' | 'medico' | 'registros' | 'archivos' | 'historial'>('perfil');
   const [activeTab, setActiveTab] = useState<TabType>('clients');
   const [auditLogs, setAuditLogs] = useState<unknown[]>([]);
   const [isLoadingAudit, setIsLoadingAudit] = useState(false);
@@ -915,11 +915,11 @@ export default function ClientesPage() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setDrawerInitialTab('registros');
+                                  setDrawerInitialTab('medico');
                                   setSelectedClient(client);
                                 }}
                                 className="p-1.5 rounded-lg border border-blue-500/20 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition-colors"
-                                title="Abrir Historia Clínica y Fotos en 1 clic"
+                                title="Abrir Historial Médico y Estudios en 1 clic"
                               >
                                 <Stethoscope size={13} />
                               </button>
@@ -927,7 +927,7 @@ export default function ClientesPage() {
                             {isGinecoActive && (
                               <button
                                 type="button"
-                                onClick={() => router.push(`/ginecologia?client_id=${client.id}`)}
+                                onClick={() => router.push(`/ginecologia?client_id=${client.id}&from=clientes`)}
                                 className="p-1.5 rounded-lg border border-pink-500/20 text-pink-600 dark:text-pink-400 hover:bg-pink-500/10 transition-colors"
                                 title="Abrir Consulta Gineco-Obstétrica"
                               >
